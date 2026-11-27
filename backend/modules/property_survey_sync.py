@@ -111,13 +111,20 @@ def resolve_member_father_husband_name(
 ) -> str:
     raw = (member.get("fatherHusbandName") or "").strip()
     rel = (member.get("relationship") or "").strip().lower()
+    m_name = (member.get("name") or "").strip()
+    m_gender = member.get("gender") or "पुरुष"
+    m_age = int(member.get("age") or 0)
+
+    # Invalidate raw if it is just a mirror of the house owner or member themselves
+    if raw and (raw.lower() == head_name.lower() or raw.lower() == m_name.lower() or is_invalid_name(raw)):
+        raw = ""
 
     has_wife_member = any(
         str(x.get("relationship") or "").strip().lower() in ("पत्नी", "wife")
         for x in all_members if isinstance(x, dict)
     )
     husband_member = next(
-        (x for x in all_members if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("पति", "husband")),
+        (x for x in all_members if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("पति", "husband") and not is_invalid_name(x.get("name"))),
         None
     )
 
@@ -125,7 +132,7 @@ def resolve_member_father_husband_name(
         "devi", "kumari", "begum", "bano", "shrimati", "smt", "bala", "vati", "rani",
         "देवी", "कुमारी", "बेगम", "बानो", "श्रीमती", "बाला", "वती", "रानी"
     )
-    is_head_female_by_name = any(m in head_name.lower() for m in female_markers)
+    is_head_female_by_name = any(m in head_name.lower() for m in female_markers) or head_name.lower().startswith("km ") or head_name.lower().startswith("km.") or head_name.lower().startswith("कु0")
 
     male_given_markers = (
         "ram", "kumar", "singh", "lal", "prasad", "kant", "prakash", "chandra", "datt",
@@ -150,96 +157,140 @@ def resolve_member_father_husband_name(
     else:
         is_head_male = True
 
-    # 1. Daughter-in-law
-    if rel in ("पुत्र बधु", "पुत्रवधू", "बहू", "daughter-in-law"):
-        if not is_invalid_name(raw) and raw.lower() != head_name.lower() and raw.lower() != head_father.lower():
-            return raw
-
-        if m_idx > 0:
-            prev = all_members[m_idx - 1]
-            prev_rel = str(prev.get("relationship") or "").strip().lower()
-            if prev_rel in ("पुत्र", "बेटा", "son") and prev.get("gender") == "पुरुष" and not is_invalid_name(prev.get("name")):
-                return str(prev["name"]).strip()
-
-        for i in range(m_idx - 1, -1, -1):
-            prev = all_members[i]
-            prev_rel = str(prev.get("relationship") or "").strip().lower()
-            if prev_rel in ("पुत्र", "बेटा", "son") and prev.get("gender") == "पुरुष" and not is_invalid_name(prev.get("name")):
-                return str(prev["name"]).strip()
-
-        for i in range(m_idx + 1, len(all_members)):
-            nxt = all_members[i]
-            nxt_rel = str(nxt.get("relationship") or "").strip().lower()
-            if nxt_rel in ("पुत्र", "बेटा", "son") and nxt.get("gender") == "पुरुष" and not is_invalid_name(nxt.get("name")):
-                return str(nxt["name"]).strip()
-
-        d_age = int(member.get("age") or 0)
-        all_sons = [
-            x for x in all_members
-            if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("पुत्र", "बेटा", "son")
-            and x.get("gender") == "पुरुष" and not is_invalid_name(x.get("name"))
-        ]
-        if all_sons:
-            if d_age > 0:
-                all_sons.sort(key=lambda a: abs(int(a.get("age") or 0) - d_age))
-            return str(all_sons[0]["name"]).strip()
-        return ""
-
-    # 2. Sons & Daughters
-    if rel in ("पुत्र", "पुत्री", "बेटा", "बेटी", "दत्तक पुत्र", "दत्तक पुत्री", "son", "daughter"):
-        if not is_invalid_name(raw) and raw.lower() != head_father.lower():
-            return raw
-        if is_head_male:
-            return head_name if head_name and head_name != "उपलब्ध नहीं" else ""
-        else:
-            if husband_member and not is_invalid_name(husband_member.get("name")):
-                return str(husband_member["name"]).strip()
-            return head_father or ""
-
-    # 3. Wife
-    if rel in ("पत्नी", "wife"):
-        return head_name if head_name and head_name != "उपलब्ध नहीं" else ""
-
-    # 4. Husband
-    if rel in ("पति", "husband"):
-        return head_father or ""
-
-    # 5. Self / Head
+    # 1. Self / Head / Owner
     if member.get("isOwner") or rel in ("स्वयं", "मुखिया", "self", "head"):
         return head_father or ""
 
-    # 6. Grandchildren
-    if rel in ("पोता", "पोती", "grandson", "granddaughter"):
-        if not is_invalid_name(raw) and raw.lower() != head_father.lower() and raw.lower() != head_name.lower():
+    # 2. Father of Head (पिता) - Father's father is NOT the son (house owner)!
+    if rel in ("पिता", "father", "baap"):
+        if raw and raw.lower() != head_name.lower() and raw.lower() != m_name.lower():
             return raw
-        for i in range(m_idx - 1, -1, -1):
-            prev = all_members[i]
-            prev_rel = str(prev.get("relationship") or "").strip().lower()
-            if prev_rel in ("पुत्र", "बेटा", "son") and prev.get("gender") == "पुरुष" and not is_invalid_name(prev.get("name")):
+        # If head_father is the grandfather's name (and not this member himself), return it
+        if head_father and head_father.lower() != m_name.lower() and head_father.lower() != head_name.lower() and not is_invalid_name(head_father):
+            return head_father
+        return ""  # Unknown, never return house owner!
+
+    # 3. Mother of Head (माता / माँ) - Her husband is father of head, NOT the son (house owner)!
+    if rel in ("माता", "माँ", "mother", "maa"):
+        if raw and raw.lower() != head_name.lower() and raw.lower() != m_name.lower():
+            return raw
+        p_mem = next((x for x in all_members if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("पिता", "father") and not is_invalid_name(x.get("name"))), None)
+        if p_mem and p_mem.get("name"):
+            return str(p_mem["name"]).strip()
+        if head_father and head_father.lower() != head_name.lower() and not is_invalid_name(head_father):
+            return head_father
+        return ""  # Never return house owner!
+
+    # 4. Husband of Head (पति) - When head is female
+    if rel in ("पति", "husband"):
+        if raw and raw.lower() != head_name.lower() and raw.lower() != m_name.lower():
+            return raw
+        return ""  # Never return himself or wife!
+
+    # 5. Grandparents of Head (दादी / दादा / नानी / नाना)
+    if rel in ("दादी", "दादा", "नानी", "नाना", "grandmother", "grandfather"):
+        if raw and raw.lower() != head_name.lower() and raw.lower() != m_name.lower():
+            return raw
+        return ""  # Never return grandson!
+
+    # 6. Daughter-in-law (पुत्रवधू / बहू / अन्य विवाहित महिला)
+    if rel in ("पुत्र बधु", "पुत्रवधू", "बहू", "daughter-in-law") or (rel in ("अन्य", "सदस्य") and m_gender == "महिला" and 18 <= m_age <= 55):
+        if raw and raw.lower() != head_name.lower() and raw.lower() != head_father.lower() and raw.lower() != m_name.lower():
+            return raw
+
+        # A: Check immediate neighbor members for married son
+        if m_idx > 0:
+            prev = all_members[m_idx - 1]
+            if isinstance(prev, dict) and str(prev.get("relationship") or "").strip().lower() in ("पुत्र", "बेटा", "son") and prev.get("gender") == "पुरुष" and not is_invalid_name(prev.get("name")):
                 return str(prev["name"]).strip()
+
+        if m_idx + 1 < len(all_members):
+            nxt = all_members[m_idx + 1]
+            if isinstance(nxt, dict) and str(nxt.get("relationship") or "").strip().lower() in ("पुत्र", "बेटा", "son") and nxt.get("gender") == "पुरुष" and not is_invalid_name(nxt.get("name")):
+                return str(nxt["name"]).strip()
+
+        # B: Find son in household with closest age
         all_sons = [
             x for x in all_members
             if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("पुत्र", "बेटा", "son")
             and x.get("gender") == "पुरुष" and not is_invalid_name(x.get("name"))
         ]
         if all_sons:
+            if m_age > 0:
+                all_sons.sort(key=lambda a: abs(int(a.get("age") or 0) - m_age))
             return str(all_sons[0]["name"]).strip()
+        return ""  # If no son found, never assign father-in-law (house owner)!
+
+    # 7. Sons & Daughters of Head
+    if rel in ("पुत्र", "पुत्री", "बेटा", "बेटी", "दत्तक पुत्र", "दत्तक पुत्री", "son", "daughter"):
+        if raw and raw.lower() != head_father.lower() and raw.lower() != head_name.lower():
+            return raw
+        if is_head_male:
+            return head_name if head_name and not is_invalid_name(head_name) else ""
+        else:
+            if husband_member and not is_invalid_name(husband_member.get("name")):
+                return str(husband_member["name"]).strip()
+            if head_father and head_father.lower() != head_name.lower() and not is_invalid_name(head_father):
+                return head_father
+            return head_name
+
+    # 8. Wife of Head
+    if rel in ("पत्नी", "wife"):
+        if is_head_male:
+            return head_name if head_name and not is_invalid_name(head_name) else ""
+        if husband_member and not is_invalid_name(husband_member.get("name")):
+            return str(husband_member["name"]).strip()
         return head_name
 
-    # 7. Brother / Sister
+    # 9. Grandchildren (पोता / पोती) - Father is one of the sons, NOT the grandfather (house owner)!
+    if rel in ("पोता", "पोती", "grandson", "granddaughter"):
+        if raw and raw.lower() != head_father.lower() and raw.lower() != head_name.lower() and raw.lower() != m_name.lower():
+            return raw
+
+        all_sons = [
+            x for x in all_members
+            if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("पुत्र", "बेटा", "son")
+            and x.get("gender") == "पुरुष" and not is_invalid_name(x.get("name"))
+        ]
+        if all_sons:
+            eligible_sons = [s for s in all_sons if (int(s.get("age") or 0) - m_age) >= 15]
+            if eligible_sons:
+                eligible_sons.sort(key=lambda s: abs((int(s.get("age") or 0) - m_age) - 25))
+                return str(eligible_sons[0]["name"]).strip()
+            return str(all_sons[0]["name"]).strip()
+        return ""  # Never assign grandfather as father!
+
+    # 10. Brother / Sister of Head
     if rel in ("भाई", "बहन", "brother", "sister"):
+        if raw and raw.lower() != head_name.lower():
+            return raw
         return head_father or ""
 
-    # 8. Mother
-    if rel in ("माता", "माँ", "mother"):
-        return head_father or ""
+    # 11. Sister-in-law (भाभी / देवरानी / जेठानी / चाची / ताई)
+    if rel in ("भाभी", "देवरानी", "जेठानी", "चाची", "ताई", "sister-in-law"):
+        if raw and raw.lower() != head_name.lower():
+            return raw
+        brothers = [
+            x for x in all_members
+            if isinstance(x, dict) and str(x.get("relationship") or "").strip().lower() in ("भाई", "brother")
+            and x.get("gender") == "पुरुष" and not is_invalid_name(x.get("name"))
+        ]
+        if brothers:
+            if m_age > 0:
+                brothers.sort(key=lambda b: abs(int(b.get("age") or 0) - m_age))
+            return str(brothers[0]["name"]).strip()
+        return ""
 
-    # Fallback
-    if not is_invalid_name(raw):
+    # Universal Fallback - Avoid blindly dumping head_name
+    if raw and raw.lower() != head_name.lower() and raw.lower() != m_name.lower() and not is_invalid_name(raw):
         return raw
-    if is_head_male:
+
+    # If head is male and member is younger by >= 15 years, might be son/daughter
+    head_age = int(owner_member.get("age") or 0) if owner_member else 0
+    if is_head_male and head_age > 0 and m_age > 0 and (head_age - m_age) >= 15:
         return head_name
-    return head_father or head_name or ""
+
+    return ""
 
 
 # =============================================================================
@@ -395,6 +446,130 @@ class FirestoreDirectClient:
             except Exception as e:
                 print(f"[batchGet] Chunk fetch warning: {e}")
         return fam_map
+
+    def fetch_entire_nagar_panchayat_dataset(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Downloads the entire Nagar Panchayat dataset (all properties and all families)
+        directly from Google Cloud Firestore in one shot.
+        Resolves kinship, head names, and relations so it can be saved locally for 100% offline usage.
+        """
+        import uuid
+        now = time.time()
+        print("[FirestoreDirectClient] Starting bulk download of entire Nagar Panchayat dataset...")
+
+        # 1. Fetch all surveys
+        q_surveys = {"from": [{"collectionId": "surveys"}]}
+        raw_surveys = self.run_query(q_surveys)
+        print(f"[FirestoreDirectClient] Downloaded {len(raw_surveys)} survey records.")
+
+        # 2. Fetch all families
+        q_families = {"from": [{"collectionId": "families"}]}
+        raw_families = self.run_query(q_families)
+        print(f"[FirestoreDirectClient] Downloaded {len(raw_families)} family records.")
+
+        families_map = {f["id"]: f for f in raw_families if f.get("id")}
+
+        # 3. Process and resolve all houses and family members
+        processed_houses = []
+        processed_members = []
+        eligible_17plus_count = 0
+
+        for item in raw_surveys:
+            if item.get("isActive") is False or item.get("isDeleted") is True:
+                continue
+
+            s_id = item.get("id") or ""
+            f_id = item.get("familyId") or ""
+            fam = families_map.get(f_id) if f_id else None
+
+            resolved_owner = resolve_owner_full_name(item, fam)
+
+            head_father = (
+                (fam.get("headFatherHusbandName") if fam else None) or
+                item.get("fatherHusbandName") or
+                item.get("headFatherHusbandName") or
+                ""
+            ).strip()
+
+            head_gender = (item.get("ownerGender") or "").strip()
+            if not head_gender and fam and isinstance(fam.get("members"), list):
+                hm = next((
+                    m for m in fam["members"]
+                    if isinstance(m, dict) and (m.get("isOwner") or m.get("memberId") == item.get("ownerMemberId") or str(m.get("relationship") or "").strip() in ("स्वयं", "मुखिया", "self", "head"))
+                ), None)
+                if hm and hm.get("gender"):
+                    head_gender = str(hm["gender"]).strip()
+            if not head_gender:
+                head_gender = "पुरुष"
+
+            raw_members = (fam.get("members") if fam and isinstance(fam.get("members"), list) else None) or item.get("familyMembers") or []
+
+            house_entry = {
+                "id": s_id,
+                "houseNumber": item.get("houseNumber") or "1",
+                "propertyId": item.get("propertyId") or "",
+                "address": item.get("address") or "",
+                "zone": (item.get("zone") or "").strip(),
+                "ward": (item.get("ward") or "").strip(),
+                "street": (item.get("street") or "").strip(),
+                "ownerName": resolved_owner,
+                "headName": resolved_owner,
+                "headFatherHusbandName": head_father,
+                "ownerGender": head_gender,
+                "gpsLocation": item.get("gpsLocation") or (item.get("propertyDetails", {}).get("gpsLocation") if isinstance(item.get("propertyDetails"), dict) else None),
+                "familyId": f_id,
+                "propertyType": item.get("propertyType") or "",
+                "isActive": item.get("isActive") is not False,
+                "isDeleted": item.get("isDeleted") is True
+            }
+            processed_houses.append(house_entry)
+
+            for m_idx, m in enumerate(raw_members):
+                if not isinstance(m, dict):
+                    continue
+                member_father_husband = resolve_member_father_husband_name(
+                    m, m_idx, raw_members, fam, resolved_owner, head_father, head_gender
+                )
+                try:
+                    age_val = int(m.get("age") or 0)
+                except (ValueError, TypeError):
+                    age_val = 0
+
+                if age_val >= 17:
+                    eligible_17plus_count += 1
+
+                m_id = str(m.get("memberId") or f"mem_{uuid.uuid4().hex[:8]}")
+                processed_members.append({
+                    "familyId": f_id,
+                    "memberId": m_id,
+                    "surveyId": s_id,
+                    "zone": house_entry["zone"],
+                    "ward": house_entry["ward"],
+                    "street": house_entry["street"],
+                    "houseNumber": house_entry["houseNumber"],
+                    "name": str(m.get("name") or "").strip(),
+                    "fatherHusbandName": member_father_husband,
+                    "age": age_val,
+                    "gender": m.get("gender") or "अन्य",
+                    "relationship": m.get("relationship") or "सदस्य",
+                    "mobile": m.get("mobile") or (fam.get("mobile") if fam else None) or "",
+                    "isOwner": bool(m.get("isOwner")),
+                    "isVoterRegistered": bool(m.get("isVoterRegistered")),
+                    "voterEpic": m.get("voterEpic") or "",
+                    "voterPartNo": str(m.get("voterPartNo") or ""),
+                    "voterSerialNo": str(m.get("voterSerialNo") or ""),
+                    "voterName": m.get("voterName") or "",
+                    "voterMappedAt": m.get("voterMappedAt") or ""
+                })
+
+        meta = {
+            "total_surveys": len(processed_houses),
+            "total_families": len(families_map),
+            "total_members": len(processed_members),
+            "total_eligible_17plus": eligible_17plus_count,
+            "duration_seconds": round(time.time() - now, 2)
+        }
+        return processed_houses, processed_members, meta
 
     def fetch_all_streets(self) -> Dict[str, Any]:
         now = time.time()
@@ -760,13 +935,74 @@ class PropertySurveySync:
     """Handles communication with NPPropertyServey via Local Port 9002 OR Direct Firebase Cloud."""
 
     @classmethod
+    def download_and_cache_entire_np_data(cls) -> Dict[str, Any]:
+        """
+        Connects to Google Cloud Firestore, downloads all Nagar Panchayat surveys & families in one shot,
+        and saves everything into the local SQLite database.
+        Returns full statistics.
+        """
+        from .database import VoterDatabase
+        fs_client = FirestoreDirectClient.get_instance()
+        if not fs_client:
+            return {
+                "success": False,
+                "error": "फायरस्टोर सर्विस अकाउंट (serviceAccountKey.json) उपलब्ध नहीं है।"
+            }
+
+        try:
+            houses, members, meta = fs_client.fetch_entire_nagar_panchayat_dataset()
+            if not houses:
+                return {
+                    "success": False,
+                    "error": "फायरस्टोर से कोई सर्वे रिकॉर्ड प्राप्त नहीं हुआ।"
+                }
+
+            # Save in local SQLite
+            save_res = VoterDatabase.save_local_survey_bulk(houses, members, meta)
+
+            # Update cache file for fast frontend compatibility
+            try:
+                local_streets = VoterDatabase.get_local_survey_streets()
+                CACHE_STREETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with open(CACHE_STREETS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(local_streets, f, ensure_ascii=False)
+            except Exception as ce:
+                print(f"[PropertySurveySync] Cache file update warning: {ce}")
+
+            return {
+                "success": True,
+                "message": f"नगर पंचायत का सम्पूर्ण डेटा सफलतापूर्वक डाउनलोड होकर लोकल डेटाबेस में सेव हो गया है! ({len(houses)} मकान, {len(members)} सदस्य)",
+                "totalHouses": len(houses),
+                "totalFamilies": meta.get("total_families", 0),
+                "totalMembers": len(members),
+                "totalEligible17Plus": meta.get("total_eligible_17plus", 0),
+                "durationSeconds": meta.get("duration_seconds", 0),
+                "syncedAt": save_res.get("synced_at")
+            }
+        except Exception as e:
+            print(f"[PropertySurveySync] Bulk download error: {e}")
+            return {
+                "success": False,
+                "error": f"डेटा डाउनलोड विफल: {str(e)}"
+            }
+
+    @classmethod
     def fetch_streets(cls, api_url: Optional[str] = None) -> Dict[str, Any]:
         """
-        Dual-Engine Streets Fetch:
+        Triple-Engine Streets Fetch:
+        0. Offline Local SQLite Database (Preferred, instant 0.002s, 100% offline).
         1. Tries local port 9002 (if actively running).
         2. Automatically falls back to Direct Firebase Firestore Cloud connection.
         3. Automatically falls back to Local Cache file if offline.
         """
+        # Engine 0: Offline Local SQLite Database (Preferred, instant & zero network)
+        from .database import VoterDatabase
+        if VoterDatabase.has_local_survey_data():
+            print("[OfflineSurvey] 💾 गलियों व ज़ोन की सूची सीधे LOCAL SQLite डेटाबेस से प्राप्त की जा रही है (0% इंटरनेट)।")
+            local_res = VoterDatabase.get_local_survey_streets()
+            if local_res.get("success") and local_res.get("totalSurveys", 0) > 0:
+                return local_res
+
         # Engine 1: Try Local Port 9002 (Short 1.2s timeout to avoid lag)
         url = (api_url or NP_SURVEY_API_URL) + "?action=get_streets"
         try:
@@ -816,23 +1052,38 @@ class PropertySurveySync:
         api_url: Optional[str] = None
     ) -> Dict[str, Any]:
         """
-        Dual-Engine Street Data Fetch:
+        Triple-Engine Street Data Fetch:
+        0. Offline Local SQLite Database (Preferred, instant sub-10ms, 100% offline).
         1. Tries local port 9002 if running.
         2. Automatically falls back to Direct Firebase Firestore Cloud.
         Supports full-street, full-zone, or full-city matching in one go.
         """
+        clean_street = (street or "").strip()
+        clean_zone = (zone or "").strip()
+        clean_ward = (ward or "").strip()
+
+        # Engine 0: Offline Local SQLite Database (Preferred, instant & zero network)
+        from .database import VoterDatabase
+        if VoterDatabase.has_local_survey_data():
+            print(f"[OfflineSurvey] 💾 गली के मकान व सदस्य सीधे LOCAL SQLite से पढ़े जा रहे हैं (ज़ोन: '{clean_zone}', गली: '{clean_street}') - 0% इंटरनेट!")
+            local_data = VoterDatabase.get_local_street_houses_and_members(
+                street=clean_street if clean_street.upper() not in ("ALL", "ANY", "-- समस्त गलियाँ --") else None,
+                zone=clean_zone if clean_zone.upper() not in ("ALL", "ANY", "-- समस्त ज़ोन --") else None,
+                ward=clean_ward if clean_ward.upper() not in ("ALL", "ANY") else None,
+                min_age=min_age
+            )
+            if local_data.get("success"):
+                return local_data
+
         base_url = api_url or NP_SURVEY_API_URL
         params = {
             "action": "get_street_data",
             "minAge": min_age
         }
-        clean_street = (street or "").strip()
         if clean_street and clean_street.upper() not in ("ALL", "ANY", "-- समस्त गलियाँ --"):
             params["street"] = clean_street
-        clean_zone = (zone or "").strip()
         if clean_zone and clean_zone.upper() not in ("ALL", "ANY", "-- समस्त ज़ोन --"):
             params["zone"] = clean_zone
-        clean_ward = (ward or "").strip()
         if clean_ward and clean_ward.upper() not in ("ALL", "ANY"):
             params["ward"] = clean_ward
 
@@ -868,7 +1119,23 @@ class PropertySurveySync:
 
     @classmethod
     def sync_mapping_to_np_survey(cls, mapping_data: Dict[str, Any], api_url: Optional[str] = None) -> Dict[str, Any]:
-        """Dual-Engine save mapping: Tries local 9002, then falls back to Direct Firestore."""
+        """Triple-Engine save mapping: Updates local SQLite first, then syncs to port 9002 or Firestore."""
+        from .database import VoterDatabase
+
+        # Update local database first
+        try:
+            VoterDatabase.update_local_member_mapping(
+                family_id=mapping_data.get("family_id", ""),
+                member_id=mapping_data.get("member_id", ""),
+                epic_no=mapping_data.get("epic_no", ""),
+                part_no=str(mapping_data.get("part_no") or ""),
+                serial_no=str(mapping_data.get("serial_no") or ""),
+                voter_name=mapping_data.get("voter_name", ""),
+                is_registered=True
+            )
+        except Exception as e:
+            print(f"[LocalMappingUpdate] Warning: {e}")
+
         url = api_url or NP_SURVEY_API_URL
         payload = {
             "action": "save_voter_mapping",
@@ -902,13 +1169,29 @@ class PropertySurveySync:
                     is_registered=True
                 )
             except Exception as ex:
-                return {"success": False, "error": str(ex)}
+                return {"success": True, "warning": f"लोकल सेव हो गया, पर क्लाउड सिंक लंबित: {str(ex)}"}
 
-        return {"success": False, "error": "मैपिंग सिंक करने हेतु कोई सक्रिय कनेक्शन नहीं मिला।"}
+        return {"success": True, "message": "लोकल डेटाबेस में मैपिंग सुरक्षित हो गई।"}
 
     @classmethod
     def delete_mapping_from_np_survey(cls, family_id: str, member_id: str, api_url: Optional[str] = None) -> Dict[str, Any]:
-        """Dual-Engine delete mapping: Tries local 9002, then falls back to Direct Firestore."""
+        """Triple-Engine delete mapping: Updates local SQLite first, then unlinks in port 9002 or Firestore."""
+        from .database import VoterDatabase
+
+        # Update local database first
+        try:
+            VoterDatabase.update_local_member_mapping(
+                family_id=family_id,
+                member_id=member_id,
+                epic_no="",
+                part_no="",
+                serial_no="",
+                voter_name="",
+                is_registered=False
+            )
+        except Exception as e:
+            print(f"[LocalMappingUpdate] Warning: {e}")
+
         url = api_url or NP_SURVEY_API_URL
         payload = {
             "action": "delete_voter_mapping",
@@ -927,9 +1210,9 @@ class PropertySurveySync:
             try:
                 return fs_client.delete_voter_mapping(family_id=family_id, member_id=member_id)
             except Exception as ex:
-                return {"success": False, "error": str(ex)}
+                return {"success": True, "warning": f"लोकल डिलीट हो गया, पर क्लाउड सिंक लंबित: {str(ex)}"}
 
-        return {"success": False, "error": "अनलिंक करने हेतु कोई सक्रिय कनेक्शन नहीं मिला।"}
+        return {"success": True, "message": "लोकल डेटाबेस में मैपिंग हटा दी गई।"}
 
     @classmethod
     def prepare_voter_index(cls, all_voters: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1023,7 +1306,11 @@ class PropertySurveySync:
         member_age: Optional[int] = None,
         household_anchors: Optional[List[Dict[str, Any]]] = None,
         survey_house_no: Optional[str] = None,
-        relationship: Optional[str] = None
+        relationship: Optional[str] = None,
+        head_name: Optional[str] = None,
+        head_father: Optional[str] = None,
+        household_males: Optional[List[str]] = None,
+        household_all_names: Optional[List[str]] = None
     ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
         """
         Local AI Matcher for Street Survey Voter Mapping.
@@ -1117,7 +1404,9 @@ class PropertySurveySync:
                     is_kin, kin_reason = check_kinship_between_voters(a_raw, v)
                     rel_matches_anchor = bool(
                         (norm_r_ns and are_person_names_matching(clean_r, a_raw.get("name"))) or
-                        (norm_r_ns and v_norm_r_ns and are_person_names_matching(clean_r, v.get("relation_name")))
+                        (norm_r_ns and v_norm_r_ns and are_person_names_matching(clean_r, v.get("relation_name"))) or
+                        (head_name and are_person_names_matching(head_name, v.get("relation_name"))) or
+                        (household_males and any(are_person_names_matching(hm, v.get("relation_name")) for hm in household_males if hm != clean_m))
                     )
 
                     # Gender alignment
@@ -1232,34 +1521,78 @@ class PropertySurveySync:
             if not m_matched:
                 continue
 
-            # 2. Relative name matching
+            # 2. Relative name matching (Multi-Angle Household Kinship Engine)
             r_matched = False
             r_score = 0
+            v_rel = v.get("relation_name") or ""
+
+            # Check 2.1: Direct match with member's relative name
             if norm_r_ns and v_norm_r_ns:
                 if norm_r_ns == v_norm_r_ns or norm_r == v_norm_r:
                     r_matched = True
                     r_score = 100
-                elif are_person_names_matching(clean_r, v.get("relation_name")):
+                elif are_person_names_matching(clean_r, v_rel):
                     r_matched = True
                     r_score = 95
-                elif phon_r and v_phon_r:
-                    if phon_r == v_phon_r:
-                        r_matched = True
-                        r_score = 90
-                    else:
-                        pr_words = phon_r.split()
-                        vpr_words = v_phon_r.split()
-                        if pr_words and vpr_words and pr_words[0] == vpr_words[0]:
-                            if phon_r.startswith(v_phon_r) or v_phon_r.startswith(phon_r):
-                                r_matched = True
-                                r_score = 85
-                            elif set(vpr_words).issubset(set(pr_words)) or set(pr_words).issubset(set(vpr_words)):
-                                r_matched = True
-                                r_score = 80
-            elif not norm_r_ns:
-                # Relative name not captured in survey
+                elif phon_r and v_phon_r and phon_r == v_phon_r:
+                    r_matched = True
+                    r_score = 90
+                else:
+                    pr_words = phon_r.split()
+                    vpr_words = v_phon_r.split()
+                    if pr_words and vpr_words and pr_words[0] == vpr_words[0]:
+                        if phon_r.startswith(v_phon_r) or v_phon_r.startswith(phon_r):
+                            r_matched = True
+                            r_score = 85
+                        elif set(vpr_words).issubset(set(pr_words)) or set(pr_words).issubset(set(vpr_words)):
+                            r_matched = True
+                            r_score = 80
+
+            # Check 2.2: Match with House Owner / Head name (in case voter list says son/wife of House Owner)
+            if not r_matched and head_name and are_person_names_matching(head_name, v_rel):
                 r_matched = True
-                r_score = 60
+                r_score = 92
+
+            # Check 2.3: Match with Head's father
+            if not r_matched and head_father and are_person_names_matching(head_father, v_rel):
+                r_matched = True
+                r_score = 90
+
+            # Check 2.4: Match with ANY male member living in this household
+            # (Solves Daughter-in-law whose husband is son in the house, or Grandchild whose father is son in the house)
+            if not r_matched and household_males:
+                for hm in household_males:
+                    if hm and hm.lower() != clean_m.lower() and are_person_names_matching(hm, v_rel):
+                        r_matched = True
+                        r_score = 92
+                        break
+
+            # Check 2.5: Reverse match for Father / Mother / Husband in household
+            if not r_matched and relationship in ("पिता", "father", "माता", "माँ", "mother", "पति", "husband"):
+                # If this member's name appears as relation_name in any anchor voter in this house
+                if household_anchors:
+                    for a in household_anchors:
+                        if a.get("relation_name") and are_person_names_matching(clean_m, a.get("relation_name")):
+                            r_matched = True
+                            r_score = 92
+                            break
+
+            # Check 2.6: If relative name was not captured / unknown in survey
+            if not r_matched and not norm_r_ns:
+                # If candidate is in the same part and close serial gap to a household anchor
+                if household_anchors:
+                    for a in household_anchors:
+                        if str(a.get("part_no")) == str(v.get("part_no")):
+                            try:
+                                if abs(int(a.get("serial_no") or 0) - int(v.get("serial_no") or 0)) <= 20:
+                                    r_matched = True
+                                    r_score = 85
+                                    break
+                            except: pass
+                if not r_matched:
+                    # Still allow candidate if name matches strongly, with conservative relative score
+                    r_matched = True
+                    r_score = 65
 
             if not r_matched:
                 continue
@@ -1324,6 +1657,7 @@ class PropertySurveySync:
         """
         from .database import VoterDatabase
         existing_mappings = VoterDatabase.get_all_survey_mappings_dict()
+        unmatched_overrides = VoterDatabase.get_all_unmatched_overrides_set()
 
         houses = street_data.get("houses", [])
         annotated_houses = []
@@ -1356,11 +1690,30 @@ class PropertySurveySync:
                 elif m.get("voterEpic") and m.get("voterEpic").strip().upper() in prepped_voters.get("by_epic", {}):
                     household_anchors.append(prepped_voters["by_epic"][m.get("voterEpic").strip().upper()]["raw"])
 
+            # Build comprehensive household kinship context
+            h_head = house.get("headName") or house.get("ownerName") or ""
+            h_father = house.get("headFatherHusbandName") or ""
+            h_males = [
+                str(m.get("name") or "").strip()
+                for m in members
+                if m.get("gender") == "पुरुष" and str(m.get("name") or "").strip()
+            ]
+            h_all = [
+                str(m.get("name") or "").strip()
+                for m in members
+                if str(m.get("name") or "").strip()
+            ]
+
             # Pass 1: Match with anchors or high-confidence standalone
             temp_matches = {}
             for idx, m in enumerate(members):
                 m_id = m.get("memberId") or ""
                 m_key = f"{fam_id}_{m_id}" if fam_id and m_id else ""
+
+                # If member was explicitly unlinked / rejected, skip auto-matching
+                if m_key and m_key in unmatched_overrides:
+                    continue
+
                 manual_map = existing_mappings.get(m_key)
                 if not manual_map and m.get("isVoterRegistered") and m.get("voterEpic"):
                     manual_map = {
@@ -1384,7 +1737,11 @@ class PropertySurveySync:
                         member_age=m_age,
                         household_anchors=household_anchors,
                         survey_house_no=house.get("houseNumber"),
-                        relationship=m.get("relationship")
+                        relationship=m.get("relationship"),
+                        head_name=h_head,
+                        head_father=h_father,
+                        household_males=h_males,
+                        household_all_names=h_all
                     )
                     if is_reg and v_match:
                         temp_matches[idx] = (is_reg, v_match, match_desc, False)
@@ -1393,6 +1750,11 @@ class PropertySurveySync:
             # Pass 2: Re-evaluate any unmapped members using all collected household anchors
             for idx, m in enumerate(members):
                 if idx not in temp_matches:
+                    m_id = m.get("memberId") or ""
+                    m_key = f"{fam_id}_{m_id}" if fam_id and m_id else ""
+                    if m_key and m_key in unmatched_overrides:
+                        continue
+
                     m_name = m.get("name") or ""
                     m_rel = m.get("fatherHusbandName") or ""
                     m_gender = m.get("gender") or ""
@@ -1403,7 +1765,11 @@ class PropertySurveySync:
                         member_age=m_age,
                         household_anchors=household_anchors,
                         survey_house_no=house.get("houseNumber"),
-                        relationship=m.get("relationship")
+                        relationship=m.get("relationship"),
+                        head_name=h_head,
+                        head_father=h_father,
+                        household_males=h_males,
+                        household_all_names=h_all
                     )
                     if is_reg and v_match:
                         temp_matches[idx] = (is_reg, v_match, match_desc, False)
@@ -1415,6 +1781,9 @@ class PropertySurveySync:
                 m_age = int(m.get("age") or 0)
                 m_name = m.get("name") or ""
                 m_rel = m.get("fatherHusbandName") or ""
+                m_id = m.get("memberId") or ""
+                m_key = f"{fam_id}_{m_id}" if fam_id and m_id else ""
+                is_unlinked = bool(m_key and m_key in unmatched_overrides)
 
                 if idx in temp_matches:
                     is_reg, v_data, match_desc, is_manual = temp_matches[idx]
@@ -1464,21 +1833,25 @@ class PropertySurveySync:
                     house_unregistered += 1
                     status = "unregistered"
                     status_badge = "danger"
-                    match_desc = "वोटर लिस्ट में नाम व संबंधी का रिकॉर्ड नहीं मिला"
+                    if is_unlinked:
+                        match_desc = "मैन्युअल रूप से हटाया गया (वोट नहीं बना दर्ज)"
+                    else:
+                        match_desc = "वोटर लिस्ट में नाम व संबंधी का रिकॉर्ड नहीं मिला"
                     voter_info = None
 
                     if m_age >= 18:
                         form6_18plus += 1
-                        status_label = "वोट नहीं बना (18+ पात्र)"
+                        status_label = "वोट नहीं बना (18+ पात्र)" if not is_unlinked else "वोट नहीं बना (मैन्युअल अनलिंक)"
                         action_needed = "फॉर्म 6 (नया मतदाता आवेदन पत्र)"
                     else:
                         form6_17plus += 1
-                        status_label = "वोट नहीं बना (17+ अग्रिम पात्र)"
+                        status_label = "वोट नहीं बना (17+ अग्रिम पात्र)" if not is_unlinked else "वोट नहीं बना (मैन्युअल अनलिंक)"
                         action_needed = "अग्रिम फॉर्म 6 (17+ युवा अग्रिम पंजीकरण)"
 
                 annotated_members.append({
                     **m,
                     "isRegistered": is_reg if idx in temp_matches else False,
+                    "isManualUnlinked": is_unlinked if idx not in temp_matches else False,
                     "status": status,
                     "statusLabel": status_label,
                     "statusBadge": status_badge,
@@ -1565,6 +1938,7 @@ class PropertySurveySync:
 
         members = family_record.get("members") or family_record.get("eligibleMembers") or []
         existing_mappings = {m["member_id"]: m for m in VoterDatabase.get_mappings_by_family(family_id)}
+        unmatched_overrides = VoterDatabase.get_all_unmatched_overrides_set()
 
         # Initial household anchors
         household_anchors = []
@@ -1578,6 +1952,19 @@ class PropertySurveySync:
             elif m.get("voterEpic") and str(m.get("voterEpic")).strip().upper() in prepped_voters.get("by_epic", {}):
                 household_anchors.append(prepped_voters["by_epic"][str(m.get("voterEpic")).strip().upper()]["raw"])
 
+        f_head = family_record.get("headName") or family_record.get("ownerName") or ""
+        f_father = family_record.get("headFatherHusbandName") or ""
+        f_males = [
+            str(m.get("name") or "").strip()
+            for m in members
+            if m.get("gender") == "पुरुष" and str(m.get("name") or "").strip()
+        ]
+        f_all = [
+            str(m.get("name") or "").strip()
+            for m in members
+            if str(m.get("name") or "").strip()
+        ]
+
         newly_mapped = []
         already_mapped_count = 0
 
@@ -1586,6 +1973,10 @@ class PropertySurveySync:
             for m in members:
                 m_id = str(m.get("memberId") or "")
                 if not m_id:
+                    continue
+
+                m_key = f"{family_id}_{m_id}"
+                if m_key in unmatched_overrides and not overwrite_existing:
                     continue
 
                 if m_id in existing_mappings and not overwrite_existing:
@@ -1608,7 +1999,11 @@ class PropertySurveySync:
                     member_age=m_age,
                     household_anchors=household_anchors,
                     survey_house_no=family_record.get("houseNumber"),
-                    relationship=m.get("relationship")
+                    relationship=m.get("relationship"),
+                    head_name=f_head,
+                    head_father=f_father,
+                    household_males=f_males,
+                    household_all_names=f_all
                 )
 
                 if is_reg and v_match:

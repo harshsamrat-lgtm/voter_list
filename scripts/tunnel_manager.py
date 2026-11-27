@@ -63,7 +63,7 @@ def start_backend():
     py_bin = venv_py if os.path.exists(venv_py) else PYTHON_EXE
 
     print("🚀 स्थानीय बैकएंड सर्वर प्रारंभ हो रहा है (127.0.0.1:8000)...")
-    cmd = [py_bin, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000"]
+    cmd = [py_bin, "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
     proc = subprocess.Popen(
         cmd,
         cwd=BASE_DIR,

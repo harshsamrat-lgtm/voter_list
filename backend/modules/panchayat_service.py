@@ -26,7 +26,69 @@ from .ai_search import normalize_devanagari, get_phonetic_key
 from .validator import clean_house_no, clean_hindi_text, normalize_relation_type
 from ..models.voter import VoterRecord
 
-HONORIFIC_PREFIXES = {'श्री', 'श्रीमती', 'कु०', 'कु0', 'कुमारी', 'मो०', 'मो0', 'मोहम्मद', 'डॉ०', 'डा०', 'डा0', 'डॉ0', 'स्व०', 'स्व0', 'ला०', 'ला0'}
+HONORIFIC_PREFIXES = {'श्री', 'श्रीमती', 'कु०', 'कु0', 'कुमारी', 'मो०', 'मो0', 'मोहम्मद', 'डॉ०', 'डा०', 'डा0', 'डॉ0', 'स्व०', 'स्व0', 'ला०', 'ला0', 'मु०', 'मु0', 'मो', 'मु', 'एम०', 'एम0'}
+
+COMMON_SURNAMES = {
+    'वार्ष्णेय', 'वाष्णेय', 'गुप्ता', 'गुप्त', 'शर्मा', 'वर्मा', 'सिंह', 'सींह',
+    'कुमार', 'कुमारी', 'देवी', 'यादव', 'पाल', 'लाल', 'प्रसाद', 'प्रकाश',
+    'चौधरी', 'त्यागी', 'सैनी', 'कश्यप', 'मौर्य', 'जाटव', 'अग्रवाल', 'अग्रवाल',
+    'गोयल', 'राठौर', 'ठाकुर', 'चौहान', 'लोधी', 'कुशवाहा', 'मिश्रा', 'तिवारी', 'पांडेय',
+    'खान', 'अंसारी', 'अली', 'अहमद', 'शेख', 'मलिक', 'सैफ़ी', 'सैफी', 'सर्मा', 'वर्मा'
+}
+
+INITIAL_EQUIV_GROUPS = [
+    {'स', 'श', 'ष'},
+    {'ब', 'व'},
+    {'क', 'ख'},
+    {'ग', 'घ'},
+    {'ज', 'ज़', 'झ'},
+    {'ट', 'ठ'},
+    {'ड', 'ड़', 'ढ'},
+    {'त', 'थ'},
+    {'द', 'ध'},
+    {'प', 'फ'},
+    {'न', 'ण'},
+    {'र', 'ड़'},
+    {'अ', 'आ', 'इ', 'ई', 'उ', 'ऊ', 'ए', 'ऐ', 'ओ', 'औ'},
+]
+
+
+def _are_initial_chars_compatible(c1: str, c2: str) -> bool:
+    if not c1 or not c2:
+        return False
+    if c1 == c2:
+        return True
+    for grp in INITIAL_EQUIV_GROUPS:
+        if c1 in grp and c2 in grp:
+            return True
+    return False
+
+
+def _get_initial_consonant(word: str) -> str:
+    w = _clean_ocr_text(word).replace(' ', '')
+    for ch in w:
+        if '\u0900' <= ch <= '\u0939':
+            return ch
+    return ""
+
+
+def _strip_nasals_and_halants(s: str) -> str:
+    s = s.replace('ं', 'न').replace('ँ', 'न').replace('ण', 'न')
+    s = re.sub(r'न्([क-ह])', r'न\1', s)
+    s = s.replace('्', '')
+    return s
+
+
+def _normalize_name_aliases(text: str) -> str:
+    """Replaces well-known name variations/nicknames (e.g. किशन -> कृष्ण)."""
+    if not text:
+        return ""
+    t = text
+    t = re.sub(r'किशन(?!पाल)', 'कृष्ण', t)
+    t = t.replace('किशनपाल', 'कृष्णपाल')
+    t = t.replace('किसनपाल', 'कृष्णपाल')
+    t = t.replace('किसन', 'कृष्ण')
+    return t
 
 
 def _clean_hn(h: Any) -> str:
@@ -42,13 +104,32 @@ def _clean_hn(h: Any) -> str:
 
 
 def _clean_ocr_text(text: Any) -> str:
-    """Collapses OCR split spaces around Hindi matras (e.g. 'आयुि श' -> 'आयुिश')."""
+    r"""
+    Robust Devanagari OCR Cleaner:
+    1. Removes OCR noise symbols like #, $, %, *, +, =, ~, _, |, \, /, ^, @, !, ?
+    2. Strips embedded digits (e.g. Devanagari '८' which visually mimics 'ृ' or half letters, like 'क #ष८्णपाल' -> 'कृष्णपाल')
+    3. Handles OCR visarga / colon / broken ligatures: 'क ःशन्त' -> 'कान्त', 'क ःन्त' -> 'कान्त', 'क शशन्त' -> 'कान्त'
+    4. Collapses split spaces before matras/halant (e.g. 'आयुि श' -> 'आयुिश', 'क ृष्ण' -> 'कृष्ण')
+    5. Restores broken 'कृष्ण' variations (e.g. 'कष्ण' -> 'कृष्ण')
+    6. Collapses single isolated Devanagari consonant splits
+    """
     if not text:
         return ""
     t = unicodedata.normalize("NFC", str(text).strip())
     t = t.replace('\u093c', '').replace('\u200c', '').replace('\u200d', '').replace('\ufeff', '')
-    t = re.sub(r'\s+([\u093e-\u094f])', r'\1', t)
-    t = re.sub(r'([\u093e-\u094f])\s+', r'\1', t)
+    # 1. Remove OCR noise symbols
+    t = re.sub(r'[\#\$\%\*\+\=\~\_\|\/\\\^\@\!\?]', '', t)
+    # 2. Strip embedded digits (both Devanagari ०-९ and English 0-9) that sit between Devanagari letters
+    t = re.sub(r'(?<=[\u0900-\u097F])[0-9\u0966-\u096F]+(?=[\u0900-\u097F])', '', t)
+    # 3. OCR visarga / colon / broken ligatures: 'क ःशन्त' -> 'कान्त', 'क ःन्त' -> 'कान्त', 'क शशन्त' -> 'कान्त'
+    t = re.sub(r'([क-ह])\s*[:ः]\s*श?न्त\b', r'\1ान्त', t)
+    t = re.sub(r'([क-ह])\s*शशन्त\b', r'\1ान्त', t)
+    # 4. Collapse split spaces before matras/halant
+    t = re.sub(r'\s+([\u093e-\u094f\u0902\u0901])', r'\1', t)
+    # 5. Fix common broken 'कृष्ण' -> 'कष्ण' or 'क ष्ण'
+    t = re.sub(r'\bक\s*ष्ण', 'कृष्ण', t)
+    # 6. Collapse isolated 1-character Devanagari consonant splits
+    t = re.sub(r'(^|\s)([\u0915-\u0939])\s+([\u0915-\u0939])', r'\1\2\3', t)
     return re.sub(r'\s+', ' ', t).strip()
 
 
@@ -60,95 +141,172 @@ def _extract_core_first_name(name_str: str) -> str:
     return tokens[0] if tokens else ""
 
 
+def _strip_joined_suffix(w: str) -> str:
+    """Strips joined compound honorific and common suffixes like -रानी, -देवी, -कुमारी, -कुमार, -पाल, -प्रसाद, -प्रकाश, -चन्द, -लाल, -सिंह, -राम."""
+    if not w:
+        return ""
+    for sfx in ['रानी', 'देवी', 'कुमारी', 'कुमार', 'पाल', 'प्रसाद', 'प्रकाश', 'चन्द', 'लाल', 'सिंह', 'राम']:
+        if len(w) > len(sfx) + 2 and w.endswith(sfx):
+            return w[:-len(sfx)]
+    return w
+
+
 def _are_first_names_matching(n1_raw: str, n2_raw: str, norm1: str, norm2: str, phon1: str, phon2: str) -> Tuple[bool, str]:
     """
     Validates first-name integrity to strictly avoid false duplicate positives
-    between brothers, sisters, or parents sharing the same father, house and surname
-    (e.g., Rajiv vs Sudhir, Archana vs Hema, Pramod vs Praveen).
+    between brothers, sisters, or distinct persons (e.g. Genda vs Kunti, Madhu vs Mamta).
     """
-    fn1 = _extract_core_first_name(norm1)
-    fn2 = _extract_core_first_name(norm2)
+    fn1 = _extract_core_first_name(norm1 or n1_raw)
+    fn2 = _extract_core_first_name(norm2 or n2_raw)
     if not fn1 or not fn2:
         return False, "रिक्त प्रथम नाम"
 
-    if fn1 == fn2:
+    cfn1 = _normalize_name_aliases(_clean_ocr_text(fn1).replace(' ', ''))
+    cfn2 = _normalize_name_aliases(_clean_ocr_text(fn2).replace(' ', ''))
+    if not cfn1 or not cfn2:
+        return False, "रिक्त प्रथम नाम"
+
+    if cfn1 == cfn2:
         return True, "सटीक प्रथम नाम"
 
-    cfn1 = _clean_ocr_text(fn1).replace(' ', '')
-    cfn2 = _clean_ocr_text(fn2).replace(' ', '')
-    if cfn1 == cfn2:
-        return True, "समान प्रथम नाम"
+    # Check if one has joined suffix (e.g. ममतारानी vs ममता, सरोजदेवी vs सरोज)
+    b1 = _strip_joined_suffix(cfn1)
+    b2 = _strip_joined_suffix(cfn2)
+    if b1 == b2 or b1 == cfn2 or b2 == cfn1:
+        return True, "सटीक मूल नाम (प्रत्यय विभेद)"
+
+    # Enforce initial consonant compatibility
+    init1 = _get_initial_consonant(cfn1)
+    init2 = _get_initial_consonant(cfn2)
+    if not _are_initial_chars_compatible(init1, init2):
+        return False, f"असंगत आरंभिक अक्षर ({init1} vs {init2})"
+
+    # Nasal and halant normalization (e.g. सन्दीप vs संदीप, हेमन्त vs हेमंत)
+    if _strip_nasals_and_halants(cfn1) == _strip_nasals_and_halants(cfn2):
+        return True, "समान प्रथम नाम (ध्वन्यात्मक)"
+    if _strip_nasals_and_halants(b1) == _strip_nasals_and_halants(b2):
+        return True, "समान मूल नाम (ध्वन्यात्मक)"
 
     sim_fn = SequenceMatcher(None, cfn1, cfn2).ratio()
-    if sim_fn >= 0.80 and abs(len(cfn1) - len(cfn2)) <= 2:
+    if sim_fn >= 0.70:
         return True, f"प्रथम नाम साम्य ({int(sim_fn * 100)}%)"
 
-    p_fn1 = get_phonetic_key(fn1)
-    p_fn2 = get_phonetic_key(fn2)
-    if p_fn1 and p_fn2 and p_fn1 == p_fn2 and len(p_fn1) >= 2:
-        return True, "ध्वनि प्रथम नाम"
+    sim_b = SequenceMatcher(None, b1, b2).ratio()
+    if sim_b >= 0.70:
+        return True, f"मूल नाम साम्य ({int(sim_b * 100)}%)"
 
-    return False, "भिन्न प्रथम नाम"
+    p_fn1 = get_phonetic_key(cfn1)
+    p_fn2 = get_phonetic_key(cfn2)
+    if p_fn1 and p_fn2 and p_fn1 == p_fn2 and sim_fn >= 0.60:
+        return True, f"ध्वनि प्रथम नाम ({int(sim_fn * 100)}%)"
+
+    return False, f"भिन्न प्रथम नाम ({int(sim_fn * 100)}%)"
 
 
 def _are_rel_names_matching(r1_raw: str, r2_raw: str, r1_norm: str, r2_norm: str, r1_phon: str, r2_phon: str) -> Tuple[bool, str]:
-    """Matches relation names considering OCR typos, missing surnames, and prefix tokens."""
-    if r1_norm and r2_norm and r1_norm == r2_norm:
+    """
+    High-precision relative name matcher.
+    Strictly forbids false positive relative matching across different fathers/husbands
+    (e.g., Harpal vs Mahavir, Munshiram vs Nathuram, Rampal vs Ram, Satish vs Suresh).
+    """
+    if not r1_raw and not r1_norm and not r2_raw and not r2_norm:
+        return True, "रिक्त सम्बन्धी दोनों"
+    if (not r1_raw and not r1_norm) or (not r2_raw and not r2_norm):
+        return False, "एक रिक्त सम्बन्धी"
+
+    c1 = _normalize_name_aliases(_clean_ocr_text(r1_norm or r1_raw))
+    c2 = _normalize_name_aliases(_clean_ocr_text(r2_norm or r2_raw))
+
+    # 1. Exact or normalized space-collapsed match
+    c1_nospace = normalize_devanagari(c1).replace(' ', '')
+    c2_nospace = normalize_devanagari(c2).replace(' ', '')
+    if c1_nospace == c2_nospace:
         return True, "सटीक सम्बन्धी"
 
-    t1_list = (r1_norm or "").split()
-    t2_list = (r2_norm or "").split()
-    tokens1 = set(t1_list)
-    tokens2 = set(t2_list)
+    # 2. Initial consonant check
+    init1 = _get_initial_consonant(c1)
+    init2 = _get_initial_consonant(c2)
+    if not _are_initial_chars_compatible(init1, init2):
+        return False, f"असंगत सम्बन्धी आरंभ ({init1} vs {init2})"
 
-    if tokens1 and tokens2:
-        if tokens1.issubset(tokens2) or tokens2.issubset(tokens1):
-            return True, "सम्बन्धी नाम उपसमूह (Subset Token)"
-        if t1_list[0] == t2_list[0]:
-            return True, "सम्बन्धी प्रथम नाम मिलान"
-        sim_first = SequenceMatcher(None, t1_list[0], t2_list[0]).ratio()
-        if sim_first >= 0.75:
-            return True, f"सम्बन्धी प्रथम नाम साम्य ({int(sim_first * 100)}%)"
+    # 3. Nasal and halant normalization (e.g. मुंशी लाल vs मुन्शीलाल)
+    if _strip_nasals_and_halants(c1_nospace) == _strip_nasals_and_halants(c2_nospace):
+        return True, "सटीक सम्बन्धी (ध्वन्यात्मक)"
 
-    p_tokens1 = (r1_phon or "").split()
-    p_tokens2 = (r2_phon or "").split()
-    if p_tokens1 and p_tokens2:
-        if set(p_tokens1).issubset(set(p_tokens2)) or set(p_tokens2).issubset(set(p_tokens1)):
-            return True, "ध्वन्यात्मक उपसमूह"
-        if p_tokens1[0] == p_tokens2[0] and len(p_tokens1[0]) >= 2:
-            return True, "प्रथम ध्वन्यात्मक टोकन मिलान"
+    # 4. OCR noise / typo where whole string has high similarity with length difference <= 1
+    sim_nospace = SequenceMatcher(None, c1_nospace, c2_nospace).ratio()
+    if sim_nospace >= 0.88 and abs(len(c1_nospace) - len(c2_nospace)) <= 2:
+        return True, f"सम्बन्धी उच्च साम्य ({int(sim_nospace * 100)}%)"
 
-    sim = SequenceMatcher(None, r1_norm or "", r2_norm or "").ratio()
-    if sim >= 0.70:
-        return True, f"सम्बन्धी नाम साम्य ({int(sim * 100)}%)"
+    # 5. Token-based analysis
+    t1 = [t for t in c1.split() if t not in HONORIFIC_PREFIXES]
+    t2 = [t for t in c2.split() if t not in HONORIFIC_PREFIXES]
+    if not t1 or not t2:
+        return False, "रिक्त टोकन"
 
-    p_sim = SequenceMatcher(None, r1_phon or "", r2_phon or "").ratio()
-    if p_sim >= 0.70:
-        return True, f"सम्बन्धी ध्वनि साम्य ({int(p_sim * 100)}%)"
+    s1, s2 = set(t1), set(t2)
+    if s1.issubset(s2) or s2.issubset(s1):
+        common = s1.intersection(s2)
+        generic = {'सिंह', 'सींह', 'कुमार', 'देवी', 'शर्मा', 'वर्मा', 'प्रसाद', 'लाल', 'पाल', 'खान', 'अंसारी', 'अली'}
+        substantive = [w for w in common if w not in generic]
+        if substantive:
+            return True, f"सम्बन्धी नाम उपसमूह ({', '.join(substantive)})"
 
-    return False, "none"
+    # 6. Primary given name of the relative MUST match
+    fn1 = t1[0]
+    fn2 = t2[0]
+    fn_ok, fn_reason = _are_first_names_matching(fn1, fn2, fn1, fn2, "", "")
+    if fn_ok:
+        if len(t1) == 1 or len(t2) == 1:
+            return True, f"सम्बन्धी प्रथम नाम मिलान ({fn_reason})"
+        sim_all = SequenceMatcher(None, c1, c2).ratio()
+        if sim_all >= 0.70:
+            return True, f"सम्बन्धी समग्र साम्य ({int(sim_all * 100)}%)"
+        return True, f"सम्बन्धी प्रथम नाम मान्य ({fn_reason})"
+
+    # 7. Reversed family surname / title (e.g. 'अहमद' vs 'अबरार अहमद')
+    if len(t1) == 1 and t1[0] in t2 and t1[0] not in {'सिंह', 'सींह', 'कुमार', 'लाल', 'पाल'}:
+        return True, f"सम्बन्धी उपनाम मिलान ({t1[0]})"
+    if len(t2) == 1 and t2[0] in t1 and t2[0] not in {'सिंह', 'सींह', 'कुमार', 'लाल', 'पाल'}:
+        return True, f"सम्बन्धी उपनाम मिलान ({t2[0]})"
+
+    return False, f"भिन्न सम्बन्धी ({fn1} vs {fn2})"
 
 
 def _are_voter_names_matching(n1_raw: str, n2_raw: str, n1_norm: str, n2_norm: str, n1_phon: str, n2_phon: str) -> Tuple[bool, str]:
-    """Validates full voter names with first-name preservation and OCR error tolerance."""
+    """Validates full voter names with first-name preservation, compound suffix handling, and surname tolerance."""
+    c1_raw = _normalize_name_aliases(_clean_ocr_text(n1_norm or n1_raw))
+    c2_raw = _normalize_name_aliases(_clean_ocr_text(n2_norm or n2_raw))
+
+    # 1. Exact or space-collapsed match (e.g. ममतारानी vs ममता रानी, सरोजदेवी vs सरोज देवी)
+    if c1_raw.replace(' ', '') == c2_raw.replace(' ', ''):
+        return True, "सटीक नाम"
+
+    # 2. First name integrity
     fn_match, fn_reason = _are_first_names_matching(n1_raw, n2_raw, n1_norm, n2_norm, n1_phon, n2_phon)
     if not fn_match:
         return False, fn_reason
 
-    if n1_norm and n2_norm and n1_norm == n2_norm:
-        return True, "सटीक नाम"
-
-    c1 = _clean_ocr_text(n1_norm).replace(' ', '')
-    c2 = _clean_ocr_text(n2_norm).replace(' ', '')
+    # 3. Overall string similarity (e.g. दुष्यंत वार्ष्णेय vs दुष्यन्त वार्ष्णेय)
+    c1 = c1_raw.replace(' ', '')
+    c2 = c2_raw.replace(' ', '')
     sim_c = SequenceMatcher(None, c1, c2).ratio()
-    if sim_c >= 0.75:
+    if sim_c >= 0.70:
         return True, f"नाम साम्य ({int(sim_c * 100)}%)"
 
-    p_sim = SequenceMatcher(None, n1_phon or "", n2_phon or "").ratio()
-    if p_sim >= 0.75:
-        return True, f"ध्वनि साम्य ({int(p_sim * 100)}%)"
+    # 4. Surname addition / omission (e.g. अभिषेक vs अभिषेक वार्ष्णेय, हेमन्त vs हेमंत वार्ष्णेय)
+    t1 = [t for t in c1_raw.split() if t not in HONORIFIC_PREFIXES]
+    t2 = [t for t in c2_raw.split() if t not in HONORIFIC_PREFIXES]
+    if len(t1) == 1 or len(t2) == 1:
+        return True, f"नाम उपसमूह (उपनाम सहित) ({fn_reason})"
 
-    return False, "none"
+    # 5. Maiden / community surname variation (e.g. कविता वार्ष्णेय vs कविता गुप्ता)
+    sfx1 = t1[-1] if len(t1) > 1 else ""
+    sfx2 = t2[-1] if len(t2) > 1 else ""
+    if sfx1 in COMMON_SURNAMES or sfx2 in COMMON_SURNAMES:
+        return True, f"उपनाम भिन्नता ({sfx1} vs {sfx2})"
+
+    return False, "भिन्न नाम"
 
 
 class _DisjointSetUnion:
@@ -1737,28 +1895,32 @@ class PanchayatService:
         db_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
-        Deep Local AI cleaning and enhancement across `panchayat_voters`.
-        1. If original uploaded PDF files exist on disk in `uploads_dir`, re-processes them with
-           ULBExtractor's Devanagari font decoder and Local AI correction, replacing corrupted records
-           with 100% accurate Hindi text, clean house numbers, and correct gender/relations.
-        2. If PDF is not found, applies ULB font decoding, compound name splitting, house sanitization,
-           and DualPassErrorCorrector directly to all existing records in database.
-        3. Recalculates Devanagari normalized forms and Soundex phonetic keys for accurate deduplication.
+        Safe Non-Destructive Local AI Audit & Correction across `panchayat_voters`:
+        1. NEVER deletes/re-inserts rows (preserves part_no, polling_booth, ward_no, mohalla, and manual user edits).
+        2. Evaluates every record first: if already clean/valid ("पहले वाला ही ठीक है"), leaves text 100% untouched.
+        3. Only applies `ULBExtractor.decode_sec_up_font` when legacy SEC UP font glyphs are genuinely present
+           (never runs legacy pre-matra flipping or compound-splitting on clean Unicode names).
+        4. Uses `DevanagariLinguisticAI`, `DualPassErrorCorrector`, and targeted `AI Auto-Fill` PDF crop rescan
+           ONLY on defective rows, and saves changes ONLY when quality strictly improves or resolves a concrete defect.
         """
         from .ulb_extractor import ULBExtractor
-        from .error_corrector import DualPassErrorCorrector, LocalScanQualityAI
+        from .error_corrector import DualPassErrorCorrector, LocalScanQualityAI, DevanagariLinguisticAI
         from .ai_search import normalize_devanagari, get_phonetic_key
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        total_enhanced = 0
+        total_checked = 0
+        repaired_count = 0
+        already_clean_count = 0
         sources_processed = []
+        pending_updates = []
 
-        with VoterDatabase.get_connection(db_id=db_id, purpose="write") as conn:
+        with VoterDatabase.get_connection(db_id=db_id, purpose="read") as conn:
             cls.ensure_table(conn)
             cursor = conn.cursor()
 
             query = """
-                SELECT DISTINCT source_file, body_type, body_name, ward_no, ward_name
+                SELECT id, source_file, name, relation_type, relation_name, house_no, age, gender, epic_no,
+                       name_normalized, name_phonetic, rel_normalized, rel_phonetic
                 FROM panchayat_voters
                 WHERE (is_deleted = 0 OR is_deleted IS NULL)
             """
@@ -1768,121 +1930,185 @@ class PanchayatService:
                 params.append(body_name.strip())
 
             cursor.execute(query, params)
-            groups = cursor.fetchall()
+            rows = cursor.fetchall()
 
-            for g in groups:
-                src_file = g[0]
-                b_type = g[1] or "gram_panchayat"
-                b_name = g[2] or ""
-                w_no = g[3] or ""
-                w_name = g[4] or ""
+        per_source_repaired = defaultdict(int)
+        per_source_total = defaultdict(int)
 
-                pdf_full_path = os.path.join(uploads_dir, src_file) if src_file else None
-                if pdf_full_path and not os.path.exists(pdf_full_path):
-                    alt_path = os.path.join(os.getcwd(), uploads_dir, src_file)
-                    if os.path.exists(alt_path):
-                        pdf_full_path = alt_path
+        for row in rows:
+            (v_id, src_file, r_name, r_rel_type, r_rel_name, r_house, r_age, r_gender, r_epic,
+             old_nm, old_pm, old_nr, old_pr) = row
+            total_checked += 1
+            src_label = src_file or "अज्ञात फ़ाइल"
+            per_source_total[src_label] += 1
 
-                if pdf_full_path and os.path.exists(pdf_full_path):
-                    voters = ULBExtractor.process_pdf(pdf_full_path)
-                    if voters:
-                        cursor.execute("DELETE FROM panchayat_voters WHERE source_file = ?;", (src_file,))
-                        clean_records = []
-                        for v in voters:
-                            clean_records.append({
-                                "serial_no": v.serial_no,
-                                "name": v.name,
-                                "relation_type": v.relation_type,
-                                "relation_name": v.relation_name,
-                                "house_no": v.house_no,
-                                "age": v.age,
-                                "gender": v.gender,
-                                "epic_no": v.epic_no or "",
-                                "polling_station": v.polling_station or "",
-                                "section_no": v.section_no or "",
-                                "page_no": v.page_no or 1
-                            })
-                        conn.commit()
-                        save_res = cls.save_voters(
-                            records=clean_records,
-                            body_type=b_type,
-                            body_name=b_name,
-                            ward_no=w_no,
-                            ward_name=w_name,
-                            source_file=src_file,
+            orig_name = (r_name or "").strip()
+            orig_rel = (r_rel_name or "").strip()
+            orig_house = (r_house or "").strip()
+            orig_rel_type = (r_rel_type or "पिता").strip()
+            orig_gender = (r_gender or "पुरुष").strip()
+
+            has_legacy_n = ULBExtractor.has_legacy_sec_glyphs(orig_name)
+            has_legacy_r = ULBExtractor.has_legacy_sec_glyphs(orig_rel)
+            has_legacy_h = ULBExtractor.has_legacy_sec_glyphs(orig_house)
+
+            pre_n_score, _ = DevanagariLinguisticAI.score_devanagari_quality(orig_name)
+            pre_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(orig_rel) if orig_rel else (1.0, [])
+            repaired_n_preview = DevanagariLinguisticAI.clean_and_repair_hindi_name(orig_name)
+            repaired_r_preview = DevanagariLinguisticAI.clean_and_repair_hindi_name(orig_rel) if orig_rel else ""
+            has_linguistic_fix = bool(
+                (repaired_n_preview and repaired_n_preview != orig_name)
+                or (repaired_r_preview and repaired_r_preview != orig_rel)
+            )
+
+            rec_dict = {
+                "name": orig_name,
+                "relation_type": orig_rel_type,
+                "relation_name": orig_rel,
+                "house_no": orig_house,
+                "age": r_age,
+                "gender": orig_gender,
+                "epic_no": r_epic or ""
+            }
+            eval_res = LocalScanQualityAI.evaluate_record_quality(rec_dict)
+            is_already_clean = (
+                eval_res.get("is_perfect", False)
+                and not has_legacy_n
+                and not has_legacy_r
+                and not has_legacy_h
+                and not has_linguistic_fix
+                and pre_n_score >= 0.85
+                and pre_r_score >= 0.85
+            )
+
+            cand_name = orig_name
+            cand_rel = orig_rel
+            cand_house = orig_house
+            cand_rel_type = orig_rel_type
+            cand_age = r_age
+            cand_gender = orig_gender
+
+            if is_already_clean:
+                already_clean_count += 1
+            else:
+                # Step 1: Decode legacy SEC glyphs ONLY if genuinely present
+                if has_legacy_n:
+                    cand_name = ULBExtractor.decode_sec_up_font(orig_name)
+                if has_legacy_r:
+                    cand_rel = ULBExtractor.decode_sec_up_font(orig_rel)
+                if has_legacy_h:
+                    cand_house = clean_house_no(cls._convert_devanagari_digits(ULBExtractor.decode_sec_up_font(orig_house)))
+
+                # Step 2: DevanagariLinguisticAI + DualPassErrorCorrector (safe non-inverting repairs)
+                work_dict = {
+                    "name": cand_name,
+                    "relation_type": cand_rel_type,
+                    "relation_name": cand_rel,
+                    "house_no": cand_house,
+                    "age": cand_age,
+                    "gender": cand_gender,
+                    "epic_no": r_epic or ""
+                }
+                work_eval = LocalScanQualityAI.evaluate_record_quality(work_dict)
+                corrected_rec, _ = DualPassErrorCorrector.apply_intelligent_corrections(work_dict, work_eval)
+
+                # Step 3: If still defective (low Devanagari score or broken legacy text) and PDF exists,
+                # run high-precision AI Auto-Fill crop rescan ONLY on this defective voter!
+                post_n_score, _ = DevanagariLinguisticAI.score_devanagari_quality(corrected_rec.get("name", ""))
+                post_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(corrected_rec.get("relation_name", "")) if corrected_rec.get("relation_name") else (1.0, [])
+
+                if (post_n_score < 0.82 or post_r_score < 0.82 or has_legacy_n or has_legacy_r) and src_file:
+                    try:
+                        rescan_res = cls.get_voter_crop_and_rescan(
+                            voter_id=v_id,
+                            rescan=True,
+                            uploads_dir=uploads_dir,
                             db_id=db_id
                         )
-                        cnt = save_res.get("inserted", len(clean_records))
-                        total_enhanced += cnt
-                        sources_processed.append(f"{src_file} ({cnt} मतदाता, PDF से शुद्ध पुनर्निष्कासन)")
-                        continue
+                        rsc = (rescan_res or {}).get("rescanned")
+                        if rsc:
+                            rn = (rsc.get("name") or "").strip()
+                            rr = (rsc.get("relation_name") or "").strip()
+                            rn_score, _ = DevanagariLinguisticAI.score_devanagari_quality(rn)
+                            rr_score, _ = DevanagariLinguisticAI.score_devanagari_quality(rr) if rr else (0.0, [])
+                            if rn and len(rn) >= 2 and rn_score > post_n_score:
+                                corrected_rec["name"] = rn
+                                post_n_score = rn_score
+                            if rr and len(rr) >= 2 and rr_score > post_r_score:
+                                corrected_rec["relation_name"] = rr
+                                post_r_score = rr_score
+                            if not corrected_rec.get("house_no") and rsc.get("house_no"):
+                                corrected_rec["house_no"] = rsc["house_no"]
+                            if (corrected_rec.get("age") is None or corrected_rec.get("age", 0) < 18) and rsc.get("age"):
+                                corrected_rec["age"] = rsc["age"]
+                    except Exception:
+                        pass
 
-                cursor.execute("""
-                    SELECT id, name, relation_type, relation_name, house_no, age, gender, epic_no
-                    FROM panchayat_voters
-                    WHERE source_file = ? AND (is_deleted = 0 OR is_deleted IS NULL);
-                """, (src_file,))
-                rows = cursor.fetchall()
+                # Commit field changes ONLY if quality did not regress
+                final_n = corrected_rec.get("name") or orig_name
+                final_r = corrected_rec.get("relation_name") if corrected_rec.get("relation_name") is not None else orig_rel
+                final_n_score, _ = DevanagariLinguisticAI.score_devanagari_quality(final_n)
+                final_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(final_r) if final_r else (1.0, [])
 
-                for row in rows:
-                    v_id, r_name, r_rel_type, r_rel_name, r_house, r_age, r_gender, r_epic = row
+                cand_name = final_n if (final_n_score >= pre_n_score or has_legacy_n) else orig_name
+                cand_rel = final_r if (final_r_score >= pre_r_score or has_legacy_r) else orig_rel
+                cand_house = corrected_rec.get("house_no") if corrected_rec.get("house_no") is not None else orig_house
+                cand_rel_type = corrected_rec.get("relation_type") or orig_rel_type
+                cand_age = corrected_rec.get("age") if corrected_rec.get("age") is not None else r_age
+                cand_gender = corrected_rec.get("gender") or orig_gender
 
-                    c_name = ULBExtractor.decode_sec_up_font(r_name or "")
-                    c_name = ULBExtractor.clean_compound_hindi_name(c_name)
+            norm_m = normalize_devanagari(cand_name)
+            phon_m = get_phonetic_key(cand_name)
+            norm_r = normalize_devanagari(cand_rel)
+            phon_r = get_phonetic_key(cand_rel)
 
-                    c_rel = ULBExtractor.decode_sec_up_font(r_rel_name or "")
-                    c_rel = ULBExtractor.clean_compound_hindi_name(c_rel)
+            text_changed = (
+                cand_name != orig_name or
+                cand_rel != orig_rel or
+                cand_house != orig_house or
+                cand_rel_type != orig_rel_type or
+                cand_age != r_age or
+                cand_gender != orig_gender
+            )
+            index_changed = (
+                norm_m != (old_nm or "") or
+                phon_m != (old_pm or "") or
+                norm_r != (old_nr or "") or
+                phon_r != (old_pr or "")
+            )
 
-                    c_house = clean_house_no(r_house or "")
+            if text_changed or index_changed:
+                if text_changed:
+                    repaired_count += 1
+                    per_source_repaired[src_label] += 1
+                pending_updates.append((
+                    cand_name, cand_rel_type, cand_rel, cand_house, cand_age, cand_gender,
+                    now_str, norm_m, phon_m, norm_r, phon_r, v_id
+                ))
 
-                    rec_dict = {
-                        "name": c_name,
-                        "relation_type": r_rel_type,
-                        "relation_name": c_rel,
-                        "house_no": c_house,
-                        "age": r_age,
-                        "gender": r_gender,
-                        "epic_no": r_epic or ""
-                    }
-                    eval_res = LocalScanQualityAI.evaluate_record_quality(rec_dict)
-                    corrected_rec, _ = DualPassErrorCorrector.apply_intelligent_corrections(rec_dict, eval_res)
+        if pending_updates:
+            with VoterDatabase.get_connection(db_id=db_id, purpose="write") as wconn:
+                wcur = wconn.cursor()
+                wcur.executemany("""
+                    UPDATE panchayat_voters
+                    SET name = ?, relation_type = ?, relation_name = ?, house_no = ?,
+                        age = ?, gender = ?, updated_at = ?,
+                        name_normalized = ?, name_phonetic = ?, rel_normalized = ?, rel_phonetic = ?
+                    WHERE id = ?;
+                """, pending_updates)
+                wconn.commit()
 
-                    norm_m = normalize_devanagari(corrected_rec["name"])
-                    phon_m = get_phonetic_key(corrected_rec["name"])
-                    norm_r = normalize_devanagari(corrected_rec["relation_name"])
-                    phon_r = get_phonetic_key(corrected_rec["relation_name"])
-
-                    cursor.execute("""
-                        UPDATE panchayat_voters
-                        SET name = ?, relation_type = ?, relation_name = ?, house_no = ?,
-                            age = ?, gender = ?, epic_no = ?, updated_at = ?,
-                            name_normalized = ?, name_phonetic = ?, rel_normalized = ?, rel_phonetic = ?
-                        WHERE id = ?;
-                    """, (
-                        corrected_rec["name"],
-                        corrected_rec["relation_type"],
-                        corrected_rec["relation_name"],
-                        corrected_rec["house_no"],
-                        corrected_rec["age"],
-                        corrected_rec["gender"],
-                        corrected_rec["epic_no"],
-                        now_str,
-                        norm_m,
-                        phon_m,
-                        norm_r,
-                        phon_r,
-                        v_id
-                    ))
-                    total_enhanced += 1
-
-                conn.commit()
-                sources_processed.append(f"{src_file} ({len(rows)} मतदाता, डेटाबेस इन-प्लेस शुद्धि)")
+        for src_label, tot in per_source_total.items():
+            rep = per_source_repaired.get(src_label, 0)
+            sources_processed.append(f"{src_label} (जाँचे गए: {tot}, सुधारे गए: {rep})")
 
         return {
             "success": True,
-            "enhanced_count": total_enhanced,
+            "enhanced_count": repaired_count,
+            "checked_count": total_checked,
+            "already_clean_count": already_clean_count,
             "sources_processed": sources_processed,
-            "message": f"लोकल AI द्वारा कुल {total_enhanced} पंचायत मतदाता सफलतापूर्वक शुद्ध व मानकीकृत किए गए।"
+            "message": f"लोकल AI सुरक्षित जाँच पूर्ण: कुल {total_checked} रिकॉर्ड्स में से {already_clean_count} पहले से शुद्ध थे और {repaired_count} त्रुटिपूर्ण रिकॉर्ड्स बिना किसी डेटा हानि के सुधारे गए।"
         }
 
     @classmethod
@@ -1985,12 +2211,23 @@ class PanchayatService:
 
         # Name normalization & phonetics if name modified
         if "name" in filtered_updates and filtered_updates["name"]:
+            try:
+                from .error_corrector import DevanagariLinguisticAI
+                filtered_updates["name"] = DevanagariLinguisticAI.clean_and_repair_hindi_name(filtered_updates["name"])
+            except Exception:
+                pass
             norm_m = normalize_devanagari(filtered_updates["name"])
             phon_m = get_phonetic_key(filtered_updates["name"])
             filtered_updates["name_normalized"] = norm_m
             filtered_updates["name_phonetic"] = phon_m
 
         if "relation_name" in filtered_updates:
+            try:
+                from .error_corrector import DevanagariLinguisticAI
+                if filtered_updates["relation_name"]:
+                    filtered_updates["relation_name"] = DevanagariLinguisticAI.clean_and_repair_hindi_name(filtered_updates["relation_name"])
+            except Exception:
+                pass
             rel_val = filtered_updates["relation_name"] or ""
             norm_r = normalize_devanagari(rel_val)
             phon_r = get_phonetic_key(rel_val)
@@ -2120,13 +2357,13 @@ class PanchayatService:
             target_col_info = None
 
             # Layout Analysis: SEC UP 2-Column rolls vs 30-card grid
-            table_words = [w for w in words if w[1] >= 115]
+            table_words = [w for w in words if 115 <= w[1] <= 800]
             col_ranges = [
-                (1, 0, 295, 30, 75, 120, 250, 275, 295),
-                (2, 295, 595, 325, 370, 413, 540, 565, 595)
+                (1, 0, 298, 30, 62, 155, 250, 275, 298),
+                (2, 298, 595, 325, 357, 449.5, 545, 570, 595)
             ]
 
-            is_two_col = len(words) >= 10 and any(w[0] < 295 and w[1] >= 115 for w in words) and any(w[0] >= 295 and w[1] >= 115 for w in words)
+            is_two_col = len(words) >= 10 and any(w[0] < 298 and 115 <= w[1] <= 800 for w in words) and any(w[0] >= 298 and 115 <= w[1] <= 800 for w in words)
 
             if is_two_col:
                 for col_idx, x_min, x_max, s_lim, h_lim, n_lim, r_lim, g_lim, a_lim in col_ranges:
@@ -2233,43 +2470,122 @@ class PanchayatService:
                 cw, ch = target_card_crop.size
 
                 if is_two_col:
-                    # SEC UP 2-Column: Slice micro-cells
-                    name_crop = target_card_crop.crop((int(0.24 * cw), 0, int(0.51 * cw), ch))
-                    rel_crop = target_card_crop.crop((int(0.50 * cw), 0, int(0.81 * cw), ch))
-                    house_crop = target_card_crop.crop((int(0.10 * cw), 0, int(0.24 * cw), ch))
-                    gender_crop = target_card_crop.crop((int(0.80 * cw), 0, int(0.89 * cw), ch))
-                    age_crop = target_card_crop.crop((int(0.88 * cw), 0, cw, ch))
+                    # SEC UP 2-Column: Calibrated micro-cell slices + Vidhan Sabha Super-Resolution + Otsu Retry
+                    from PIL import ImageOps
+                    from .error_corrector import DualPassErrorCorrector, DevanagariLinguisticAI
 
-                    ocr_name = OCRExtractor._ocr_image(name_crop, lang="hin", psm=7).strip()
-                    ocr_rel = OCRExtractor._ocr_image(rel_crop, lang="hin", psm=7).strip()
-                    ocr_house = OCRExtractor._ocr_image(house_crop, lang="hin+eng", psm=7).strip()
-                    ocr_gender = OCRExtractor._ocr_image(gender_crop, lang="hin", psm=7).strip()
-                    ocr_age = OCRExtractor._ocr_image(age_crop, lang="eng", psm=7, whitelist="0123456789").strip()
+                    def _rescan_micro(crop_box, lang_code="hin", wl=None):
+                        sub = ImageOps.expand(
+                            DualPassErrorCorrector.enhance_card_image(target_card_crop.crop(crop_box)),
+                            border=14,
+                            fill=255
+                        )
+                        txt1 = OCRExtractor._ocr_image(sub, lang=lang_code, psm=7, whitelist=wl).strip()
+                        if lang_code == "hin":
+                            c1 = DevanagariLinguisticAI.clean_and_repair_hindi_name(txt1)
+                            s1, _ = DevanagariLinguisticAI.score_devanagari_quality(c1)
+                            if s1 < 0.85 or not c1 or len(c1) < 2:
+                                try:
+                                    import numpy as np
+                                    import cv2
+                                    _, otsu = cv2.threshold(np.array(sub), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                                    txt2 = OCRExtractor._ocr_image(Image.fromarray(otsu), lang="hin", psm=7).strip()
+                                    c2 = DevanagariLinguisticAI.clean_and_repair_hindi_name(txt2)
+                                    s2, _ = DevanagariLinguisticAI.score_devanagari_quality(c2)
+                                    if c2 and len(c2) >= 2 and (s2 > s1 or not c1):
+                                        return c2
+                                except Exception:
+                                    pass
+                            return c1
+                        return txt1
 
-                    clean_name = clean_hindi_text(ocr_name) or voter.get("name", "")
-                    clean_rel = clean_hindi_text(ocr_rel) or voter.get("relation_name", "")
+                    clean_name = _rescan_micro((int(0.205 * cw), 0, int(0.525 * cw), ch), "hin") or voter.get("name", "")
+                    clean_rel = _rescan_micro((int(0.515 * cw), 0, int(0.845 * cw), ch), "hin") or voter.get("relation_name", "")
+                    ocr_house = _rescan_micro((int(0.10 * cw), 0, int(0.215 * cw), ch), "hin+eng")
+                    ocr_gender = _rescan_micro((int(0.835 * cw), 0, int(0.92 * cw), ch), "hin")
+                    ocr_age = _rescan_micro((int(0.905 * cw), 0, cw, ch), "eng", "0123456789")
+                    clean_g = None
 
                     # House number: convert Devanagari numerals
                     h_dev = cls._convert_devanagari_digits(ocr_house)
                     clean_h = clean_house_no(h_dev) or voter.get("house_no", "")
 
-                    # If digital tokens exist, compare and supplement
+                    # If digital tokens exist, arbitrate safely: keep Super-Res OCR if strong (>= 0.70), use digital only as fallback
                     if digital_row_tokens:
                         by_x = sorted(digital_row_tokens, key=lambda w: w[0])
-                        d_h_tokens = [w[4] for w in by_x if 30 <= (w[0] - x_min) < 75]
-                        if d_h_tokens:
+                        _s_lim, _h_lim, _n_lim, _r_lim, _g_lim, _a_lim = (
+                            (s_lim, h_lim, n_lim, r_lim, g_lim, a_lim)
+                            if target_row_info
+                            else ((30, 62, 155, 250, 275, 298) if x_min == 0 else (325, 357, 449.5, 545, 570, 595))
+                        )
+
+                        # 1. House Number
+                        d_h_tokens = [w[4] for w in by_x if _s_lim <= w[0] < _h_lim]
+                        if d_h_tokens and not clean_h:
                             d_h = ULBExtractor.decode_sec_up_font("".join(d_h_tokens)).strip()
                             d_h_clean = clean_house_no(cls._convert_devanagari_digits(d_h))
                             if d_h_clean:
                                 clean_h = d_h_clean
 
+                        # 2. Voter Name (prefer Super-Res OCR whenever o_score >= 0.70)
+                        d_n_tokens = [w[4] for w in by_x if _h_lim <= w[0] < _n_lim]
+                        if d_n_tokens:
+                            from .error_corrector import DevanagariLinguisticAI
+                            d_name = DevanagariLinguisticAI.clean_and_repair_hindi_name(
+                                ULBExtractor.decode_sec_up_font(" ".join(d_n_tokens))
+                            )
+                            o_score, _ = DevanagariLinguisticAI.score_devanagari_quality(clean_name)
+                            d_score, _ = DevanagariLinguisticAI.score_devanagari_quality(d_name)
+                            if (o_score < 0.70 or not clean_name or len(clean_name) < 2) and d_name and len(d_name) >= 2 and d_score > o_score:
+                                clean_name = d_name
+
+                        # 3. Relative Name (prefer Super-Res OCR whenever o_r_score >= 0.70)
+                        d_r_tokens = [w[4] for w in by_x if _n_lim <= w[0] < _r_lim]
+                        if d_r_tokens:
+                            from .error_corrector import DevanagariLinguisticAI
+                            d_rel = DevanagariLinguisticAI.clean_and_repair_hindi_name(
+                                ULBExtractor.decode_sec_up_font(" ".join(d_r_tokens))
+                            )
+                            o_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(clean_rel)
+                            d_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(d_rel)
+                            if (o_r_score < 0.70 or not clean_rel or len(clean_rel) < 2) and d_rel and len(d_rel) >= 2 and d_r_score > o_r_score:
+                                clean_rel = d_rel
+
+                        # 4. Gender
+                        d_g_tokens = [w[4] for w in by_x if _r_lim <= w[0] < _g_lim]
+                        if d_g_tokens:
+                            g_str = "".join(d_g_tokens)
+                            if "म" in g_str:
+                                clean_g = "महिला"
+                            elif "पु" in g_str:
+                                clean_g = "पुरुष"
+
+                        # 5. Age
+                        d_a_tokens = [w[4] for w in by_x if _g_lim <= w[0] <= _a_lim]
+                        if d_a_tokens:
+                            for at in d_a_tokens:
+                                digits = re.findall(r'\d{2,3}', at)
+                                if digits:
+                                    try:
+                                        a_val = int(digits[0])
+                                        if 18 <= a_val <= 120:
+                                            clean_a = a_val
+                                            break
+                                    except ValueError:
+                                        pass
+
                     # Gender
-                    if "म" in ocr_gender or "स्त्री" in ocr_gender:
-                        clean_g = "महिला"
-                    elif "पु" in ocr_gender or "प" in ocr_gender:
-                        clean_g = "पुरुष"
-                    else:
-                        clean_g = voter.get("gender", "पुरुष")
+                    if not clean_g:
+                        if "म" in ocr_gender or "स्त्री" in ocr_gender:
+                            clean_g = "महिला"
+                        elif "पु" in ocr_gender or "प" in ocr_gender:
+                            clean_g = "पुरुष"
+                        else:
+                            clean_g = voter.get("gender", "पुरुष")
+
+                    # Final Devanagari Linguistic Healing
+                    clean_name = DevanagariLinguisticAI.clean_and_repair_hindi_name(clean_name)
+                    clean_rel = DevanagariLinguisticAI.clean_and_repair_hindi_name(clean_rel)
 
                     # Age
                     try:
@@ -2278,9 +2594,11 @@ class PanchayatService:
                         clean_a = voter.get("age")
 
                     # Relation Type
-                    r_type = voter.get("relation_type", "पिता")
-                    if clean_g == "महिला" and ("देवी" in clean_name or "श्रीमती" in clean_name):
-                        if r_type in ["पति", "पिता"]:
+                    r_type = voter.get("relation_type") or "पिता"
+                    if clean_g == "महिला":
+                        if r_type == "पति":
+                            pass
+                        elif any(m in clean_name for m in ["देवी", "श्रीमती", "बेगम", "खातून"]):
                             r_type = "पति"
 
                     rescanned = {
@@ -2322,6 +2640,18 @@ class PanchayatService:
                             "gender": voter.get("gender", "पुरुष")
                         }
 
+                # Apply Devanagari Linguistic AI and DualPassErrorCorrector to rescanned result
+                if rescanned:
+                    try:
+                        from .error_corrector import DevanagariLinguisticAI, LocalScanQualityAI, DualPassErrorCorrector
+                        rescanned["name"] = DevanagariLinguisticAI.clean_and_repair_hindi_name(rescanned.get("name", ""))
+                        rescanned["relation_name"] = DevanagariLinguisticAI.clean_and_repair_hindi_name(rescanned.get("relation_name", ""))
+                        eval_res = LocalScanQualityAI.evaluate_record_quality(rescanned)
+                        rescanned_corr, _ = DualPassErrorCorrector.apply_intelligent_corrections(rescanned, eval_res)
+                        rescanned = rescanned_corr
+                    except Exception as e:
+                        print(f"[WARN] Failed to apply linguistic AI to rescanned voter: {e}")
+
             return {
                 "success": True,
                 "voter": voter,
@@ -2344,4 +2674,768 @@ class PanchayatService:
                 "page_no": voter.get("page_no") or 1,
                 "message": f"क्रॉप लोड करने में त्रुटि: {str(e)}"
             }
+
+    # =========================================================================
+    # NIKAY PART VS VIDHAN SABHA MATCHED REGISTER (निकाय भाग अनुसार वि०स० मिलान व रजिस्टर)
+    # =========================================================================
+
+    @classmethod
+    def get_distinct_nikay_parts(cls, db_id: Optional[str] = None) -> Dict[str, Any]:
+        """Returns distinct body names, wards, and parts with voter counts for register selection."""
+        with VoterDatabase.get_connection(db_id=db_id, purpose="read") as conn:
+            cls.ensure_table(conn)
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT body_name, ward_no, ward_name, part_no, polling_booth, COUNT(*) as voter_count
+                FROM panchayat_voters
+                WHERE (is_deleted = 0 OR is_deleted IS NULL) AND part_no IS NOT NULL AND part_no != ''
+                GROUP BY body_name, ward_no, part_no
+                ORDER BY body_name, CAST(ward_no AS INTEGER) ASC, CAST(part_no AS INTEGER) ASC;
+            """)
+            parts = [dict(r) for r in cursor.fetchall()]
+
+            cursor.execute("""
+                SELECT DISTINCT body_name FROM panchayat_voters 
+                WHERE (is_deleted = 0 OR is_deleted IS NULL) AND body_name IS NOT NULL AND body_name != ''
+                ORDER BY body_name ASC;
+            """)
+            bodies = [r[0] for r in cursor.fetchall() if r[0]]
+
+            return {
+                "success": True,
+                "parts": parts,
+                "bodies": bodies
+            }
+
+    @classmethod
+    def get_nikay_part_matched_register(
+        cls,
+        part_no: str,
+        body_name: Optional[str] = None,
+        ward_no: Optional[str] = None,
+        filter_status: Optional[str] = "all",
+        search: Optional[str] = None,
+        db_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        High-Precision Local AI Register Generator:
+        Matches all Nagar Nikay voters of a specific Part against the Master Vidhan Sabha roll (`voters`).
+        
+        Key Rules:
+        1. Age tolerance: |Age_Nikay - Age_Vidhan| <= 5 years.
+        2. Intra-Nikay duplicate phonetic clustering: identifies duplicate voters within Nikay
+           using phonetic soundex + relative match + age difference <= 5 years.
+        3. Identity Consistency: If a person has duplicate records in Nikay, ALL duplicate instances
+           receive the exact same Vidhan Sabha match.
+        4. Vidhan Sabha 1-to-1 locking: Once a Vidhan Sabha voter matches an individual, they are locked
+           to prevent distinct individuals from claiming the same vote.
+        5. Zero-download Local AI engine using Devanagari normalization, phonetic soundex, and token subsets.
+        """
+        with VoterDatabase.get_connection(db_id=db_id, purpose="read") as conn:
+            cls.ensure_table(conn)
+            cursor = conn.cursor()
+
+            # 1. Fetch Nikay voters for this part
+            where_clauses = ["(is_deleted = 0 OR is_deleted IS NULL)"]
+            params: List[Any] = []
+
+            if part_no and part_no.strip() and part_no.lower() != "all":
+                where_clauses.append("part_no = ?")
+                params.append(str(part_no).strip())
+
+            if body_name and body_name.strip() and body_name.lower() != "all":
+                where_clauses.append("body_name = ?")
+                params.append(body_name.strip())
+
+            if ward_no and ward_no.strip() and ward_no.lower() != "all":
+                where_clauses.append("ward_no = ?")
+                params.append(str(ward_no).strip())
+
+            cursor.execute(f"""
+                SELECT id, body_type, body_name, ward_no, ward_name, part_no, polling_booth, mohalla, serial_no,
+                       name, relation_type, relation_name, house_no, age, gender, epic_no, polling_station,
+                       name_normalized, name_phonetic, rel_normalized, rel_phonetic
+                FROM panchayat_voters
+                WHERE {' AND '.join(where_clauses)}
+                ORDER BY CAST(serial_no AS INTEGER) ASC, id ASC;
+            """, params)
+            nikay_voters = [dict(r) for r in cursor.fetchall()]
+
+            if not nikay_voters:
+                return {
+                    "success": True,
+                    "metadata": {
+                        "body_name": body_name or "",
+                        "ward_no": ward_no or "",
+                        "part_no": part_no or "",
+                        "polling_booth": "",
+                        "total_nikay_voters": 0,
+                        "matched_count": 0,
+                        "matched_pct": 0.0,
+                        "unmatched_count": 0,
+                        "duplicate_voters_count": 0,
+                        "duplicate_clusters_count": 0
+                    },
+                    "records": []
+                }
+
+            # 2. Intra-Nikay duplicate phonetic clustering (age_diff <= 5)
+            dsu = _DisjointSetUnion()
+            for idx in range(len(nikay_voters)):
+                dsu.find(idx)
+
+            by_norm = defaultdict(list)
+            by_phon = defaultdict(list)
+
+            for idx, nv in enumerate(nikay_voters):
+                g = nv.get("gender") or ""
+                n_norm = nv.get("name_normalized") or ""
+                n_phon = nv.get("name_phonetic") or ""
+                by_norm[(n_norm, g)].append(idx)
+                by_phon[(n_phon, g)].append(idx)
+
+            # Pass A: Exact Normalized Name + Relative Match
+            for key, indices in by_norm.items():
+                if len(indices) > 1:
+                    for i in range(len(indices)):
+                        for j in range(i + 1, len(indices)):
+                            idx1, idx2 = indices[i], indices[j]
+                            v1, v2 = nikay_voters[idx1], nikay_voters[idx2]
+                            r_match, _ = _are_rel_names_matching(
+                                v1.get("relation_name", ""), v2.get("relation_name", ""),
+                                v1.get("rel_normalized", ""), v2.get("rel_normalized", ""),
+                                v1.get("rel_phonetic", ""), v2.get("rel_phonetic", "")
+                            )
+                            if r_match:
+                                a1, a2 = v1.get("age") or 0, v2.get("age") or 0
+                                if a1 == 0 or a2 == 0 or abs(a1 - a2) <= 5:
+                                    dsu.union(idx1, idx2)
+
+            # Pass B: Phonetic Soundex Name + Strict First Name + Relative Match
+            for key, indices in by_phon.items():
+                if len(indices) > 1:
+                    for i in range(len(indices)):
+                        for j in range(i + 1, len(indices)):
+                            idx1, idx2 = indices[i], indices[j]
+                            if dsu.find(idx1) == dsu.find(idx2):
+                                continue
+                            v1, v2 = nikay_voters[idx1], nikay_voters[idx2]
+                            fn_match, _ = _are_first_names_matching(
+                                v1.get("name", ""), v2.get("name", ""),
+                                v1.get("name_normalized", ""), v2.get("name_normalized", ""),
+                                v1.get("name_phonetic", ""), v2.get("name_phonetic", "")
+                            )
+                            if fn_match:
+                                r_match, _ = _are_rel_names_matching(
+                                    v1.get("relation_name", ""), v2.get("relation_name", ""),
+                                    v1.get("rel_normalized", ""), v2.get("rel_normalized", ""),
+                                    v1.get("rel_phonetic", ""), v2.get("rel_phonetic", "")
+                                )
+                                if r_match:
+                                    a1, a2 = v1.get("age") or 0, v2.get("age") or 0
+                                    if a1 == 0 or a2 == 0 or abs(a1 - a2) <= 5:
+                                        dsu.union(idx1, idx2)
+
+            clusters = defaultdict(list)
+            for idx in range(len(nikay_voters)):
+                clusters[dsu.find(idx)].append(idx)
+
+            # 3. Fetch Vidhan Sabha voters and build in-memory inverted indexes
+            cursor.execute("""
+                SELECT id, part_no, serial_no, name, relation_type, relation_name, house_no, age, gender,
+                       epic_no, polling_station, name_normalized, name_phonetic, rel_normalized, rel_phonetic
+                FROM voters
+                WHERE is_deleted = 0 OR is_deleted IS NULL;
+            """)
+            vs_voters = [dict(r) for r in cursor.fetchall()]
+
+            vs_by_norm = defaultdict(list)
+            vs_by_phon = defaultdict(list)
+            vs_by_compact_phon = defaultdict(list)
+            vs_by_fn_phon = defaultdict(list)
+            vs_by_core_fn = defaultdict(list)
+            vs_by_init = defaultdict(list)
+
+            for v in vs_voters:
+                g = v.get("gender") or ""
+                norm = v.get("name_normalized") or ""
+                phon = v.get("name_phonetic") or ""
+                vs_by_norm[(norm, g)].append(v)
+                vs_by_phon[(phon, g)].append(v)
+                compact = phon.replace(" ", "")
+                if compact:
+                    vs_by_compact_phon[(compact, g)].append(v)
+                tokens = phon.split()
+                if tokens:
+                    vs_by_fn_phon[(tokens[0], g)].append(v)
+                fn = _extract_core_first_name(v.get("name") or "")
+                if fn:
+                    fn_base = _strip_joined_suffix(_normalize_name_aliases(_clean_ocr_text(fn).replace(' ', '')))
+                    if fn_base:
+                        vs_by_core_fn[(fn_base, g)].append(v)
+                    init = _get_initial_consonant(fn)
+                    if init:
+                        vs_by_init[(init, g)].append(v)
+
+            # 4. Multi-tier Local AI Matching with 1-to-1 Vidhan Sabha vote locking
+            locked_vs = set()
+            cluster_match: Dict[int, Dict[str, Any]] = {}
+
+            for root, member_indices in clusters.items():
+                matched_cand = None
+                matched_tier = None
+                matched_score = 0
+                matched_age_diff = None
+
+                # Test each member of the cluster to ensure slight OCR noise in one record doesn't prevent matching
+                for m_idx in member_indices:
+                    rep = nikay_voters[m_idx]
+                    g = rep.get("gender") or ""
+                    norm = rep.get("name_normalized") or ""
+                    phon = rep.get("name_phonetic") or ""
+                    age = rep.get("age") or 0
+                    rel_norm = rep.get("rel_normalized") or ""
+                    rel_phon = rep.get("rel_phonetic") or ""
+                    hn = _clean_hn(rep.get("house_no"))
+
+                    # Tier 1: 100% Exact Name + Exact Relation + Gender + Age diff <= 5
+                    if (norm, g) in vs_by_norm:
+                        candidates = [cand for cand in vs_by_norm[(norm, g)] if cand["id"] not in locked_vs]
+                        valid = []
+                        for cand in candidates:
+                            c_age = cand.get("age") or 0
+                            if age > 0 and c_age > 0 and abs(age - c_age) > 5:
+                                continue
+                            if cand.get("rel_normalized") == rel_norm:
+                                c_hn = _clean_hn(cand.get("house_no"))
+                                hn_bonus = 20 if (hn and c_hn and hn == c_hn) else 0
+                                a_diff = abs(age - c_age) if (age > 0 and c_age > 0) else 0
+                                valid.append((100 + hn_bonus - a_diff, a_diff, cand))
+                        if valid:
+                            valid.sort(key=lambda x: -x[0])
+                            matched_cand = valid[0][2]
+                            matched_tier = "सटीक नाम व सम्बन्धी"
+                            matched_score = 100
+                            matched_age_diff = valid[0][1]
+                            break
+
+                    # Tier 2: Exact Name + Fuzzy/Phonetic Relation + Gender + Age diff <= 5
+                    if not matched_cand and (norm, g) in vs_by_norm:
+                        candidates = [cand for cand in vs_by_norm[(norm, g)] if cand["id"] not in locked_vs]
+                        valid = []
+                        for cand in candidates:
+                            c_age = cand.get("age") or 0
+                            if age > 0 and c_age > 0 and abs(age - c_age) > 5:
+                                continue
+                            r_ok, _ = _are_rel_names_matching(
+                                rep.get("relation_name", ""), cand.get("relation_name", ""),
+                                rel_norm, cand.get("rel_normalized", ""),
+                                rel_phon, cand.get("rel_phonetic", "")
+                            )
+                            if r_ok:
+                                c_hn = _clean_hn(cand.get("house_no"))
+                                hn_bonus = 20 if (hn and c_hn and hn == c_hn) else 0
+                                a_diff = abs(age - c_age) if (age > 0 and c_age > 0) else 0
+                                valid.append((90 + hn_bonus - a_diff, a_diff, cand))
+                        if valid:
+                            valid.sort(key=lambda x: -x[0])
+                            matched_cand = valid[0][2]
+                            matched_tier = "सटीक नाम + सम्बन्धी साम्य"
+                            matched_score = 95
+                            matched_age_diff = valid[0][1]
+                            break
+
+                    # Tier 3: Phonetic Soundex Name + Strict First Name + Fuzzy/Phonetic Relation + Age Tolerance
+                    c_phon_compact = phon.replace(" ", "") if phon else ""
+                    phon_candidates = []
+                    if (phon, g) in vs_by_phon:
+                        phon_candidates.extend(vs_by_phon[(phon, g)])
+                    if c_phon_compact and (c_phon_compact, g) in vs_by_compact_phon:
+                        for cand in vs_by_compact_phon[(c_phon_compact, g)]:
+                            if cand not in phon_candidates:
+                                phon_candidates.append(cand)
+
+                    if not matched_cand and phon_candidates:
+                        candidates = [cand for cand in phon_candidates if cand["id"] not in locked_vs]
+                        valid = []
+                        for cand in candidates:
+                            c_age = cand.get("age") or 0
+                            a_diff = abs(age - c_age) if (age > 0 and c_age > 0) else 0
+
+                            fn_ok, _ = _are_first_names_matching(
+                                rep.get("name", ""), cand.get("name", ""),
+                                norm, cand.get("name_normalized", ""),
+                                phon, cand.get("name_phonetic", "")
+                            )
+                            if fn_ok:
+                                r_ok, r_reason = _are_rel_names_matching(
+                                    rep.get("relation_name", ""), cand.get("relation_name", ""),
+                                    rel_norm, cand.get("rel_normalized", ""),
+                                    rel_phon, cand.get("rel_phonetic", "")
+                                )
+                                if r_ok:
+                                    max_age_diff = 8 if (("सटीक" in r_reason) or ("उच्च" in r_reason) or ("उपसमूह" in r_reason)) else 5
+                                    if age > 0 and c_age > 0 and a_diff > max_age_diff:
+                                        continue
+                                    c_hn = _clean_hn(cand.get("house_no"))
+                                    hn_bonus = 20 if (hn and c_hn and hn == c_hn) else 0
+                                    valid.append((85 + hn_bonus - a_diff, a_diff, cand))
+                        if valid:
+                            valid.sort(key=lambda x: -x[0])
+                            matched_cand = valid[0][2]
+                            matched_tier = "AI ध्वन्यात्मक (Soundex - OCR Noise Resilient)"
+                            matched_score = 90
+                            matched_age_diff = valid[0][1]
+                            break
+
+                    # Tier 4: Core First Name / Token Subset Name + Strict Relation match + Age Tolerance
+                    if not matched_cand:
+                        cand_pool = []
+                        rep_fn = _extract_core_first_name(rep.get("name") or "")
+                        rep_fn_base = _strip_joined_suffix(_normalize_name_aliases(_clean_ocr_text(rep_fn).replace(' ', '')))
+                        if rep_fn_base and (rep_fn_base, g) in vs_by_core_fn:
+                            cand_pool.extend(vs_by_core_fn[(rep_fn_base, g)])
+
+                        fn_tokens = phon.split()
+                        if fn_tokens and (fn_tokens[0], g) in vs_by_fn_phon:
+                            for c in vs_by_fn_phon[(fn_tokens[0], g)]:
+                                if c not in cand_pool:
+                                    cand_pool.append(c)
+
+                        rep_init = _get_initial_consonant(rep_fn)
+                        if rep_init and (rep_init, g) in vs_by_init:
+                            rel_first_token = rel_phon.split()[0] if rel_phon.split() else ""
+                            for c in vs_by_init[(rep_init, g)]:
+                                if c not in cand_pool:
+                                    c_r_phon = c.get("rel_phonetic") or ""
+                                    if not rel_first_token or rel_first_token in c_r_phon:
+                                        cand_pool.append(c)
+
+                        if cand_pool:
+                            candidates = [cand for cand in cand_pool if cand["id"] not in locked_vs]
+                            valid = []
+                            for cand in candidates:
+                                c_age = cand.get("age") or 0
+                                a_diff = abs(age - c_age) if (age > 0 and c_age > 0) else 0
+
+                                v_ok, _ = _are_voter_names_matching(
+                                    rep.get("name", ""), cand.get("name", ""),
+                                    norm, cand.get("name_normalized", ""),
+                                    phon, cand.get("name_phonetic", "")
+                                )
+                                if not v_ok:
+                                    continue
+
+                                r_ok, r_reason = _are_rel_names_matching(
+                                    rep.get("relation_name", ""), cand.get("relation_name", ""),
+                                    rel_norm, cand.get("rel_normalized", ""),
+                                    rel_phon, cand.get("rel_phonetic", "")
+                                )
+                                if not r_ok:
+                                    continue
+
+                                max_age_diff = 8 if (("सटीक" in r_reason) or ("उच्च" in r_reason) or ("उपसमूह" in r_reason)) else 5
+                                if age > 0 and c_age > 0 and a_diff > max_age_diff:
+                                    continue
+
+                                c_hn = _clean_hn(cand.get("house_no"))
+                                hn_bonus = 20 if (hn and c_hn and hn == c_hn) else 0
+                                valid.append((80 + hn_bonus - a_diff, a_diff, cand))
+                            if valid:
+                                valid.sort(key=lambda x: -x[0])
+                                matched_cand = valid[0][2]
+                                matched_tier = "नाम उपसमूह (Surname Variant)"
+                                matched_score = 85
+                                matched_age_diff = valid[0][1]
+                                break
+
+                    if matched_cand:
+                        break
+
+                if matched_cand:
+                    locked_vs.add(matched_cand["id"])
+                    cluster_match[root] = {
+                        "cand": matched_cand,
+                        "tier": matched_tier,
+                        "score": matched_score,
+                        "age_diff": matched_age_diff
+                    }
+
+            # 5. Build final records list
+            # Pre-calculate duplicate serials for each cluster
+            cluster_serials = {}
+            for root, member_indices in clusters.items():
+                serials = [nikay_voters[idx].get("serial_no") for idx in member_indices if nikay_voters[idx].get("serial_no") is not None]
+                cluster_serials[root] = serials
+
+            all_records = []
+            duplicate_voters_count = 0
+            duplicate_clusters_count = 0
+            matched_voters_count = 0
+
+            for idx, nv in enumerate(nikay_voters):
+                root = dsu.find(idx)
+                members = clusters[root]
+                is_dup = len(members) > 1
+                dup_serials = cluster_serials.get(root, [])
+
+                if is_dup:
+                    duplicate_voters_count += 1
+
+                m_info = cluster_match.get(root)
+                is_matched = m_info is not None
+                if is_matched:
+                    matched_voters_count += 1
+
+                vs_voter_data = None
+                if is_matched and m_info:
+                    c = m_info["cand"]
+                    vs_voter_data = {
+                        "id": c["id"],
+                        "part_no": c.get("part_no") or "",
+                        "serial_no": c.get("serial_no"),
+                        "name": c.get("name") or "",
+                        "relation_type": c.get("relation_type") or "पिता",
+                        "relation_name": c.get("relation_name") or "",
+                        "house_no": c.get("house_no") or "",
+                        "age": c.get("age"),
+                        "gender": c.get("gender") or "पुरुष",
+                        "epic_no": c.get("epic_no") or "",
+                        "polling_station": c.get("polling_station") or ""
+                    }
+
+                clean_n = _clean_ocr_text(nv.get("name") or "")
+                clean_r = _clean_ocr_text(nv.get("relation_name") or "")
+                name_was_purified = bool(clean_n and clean_n != (nv.get("name") or "").strip())
+                rel_was_purified = bool(clean_r and clean_r != (nv.get("relation_name") or "").strip())
+                is_purified = name_was_purified or rel_was_purified
+
+                rec = {
+                    "nikay_id": nv["id"],
+                    "nikay_serial_no": nv.get("serial_no"),
+                    "nikay_name": nv.get("name") or "",
+                    "nikay_name_clean": clean_n,
+                    "nikay_relation_type": nv.get("relation_type") or "पिता",
+                    "nikay_relation_name": nv.get("relation_name") or "",
+                    "nikay_relation_name_clean": clean_r,
+                    "is_devanagari_purified": is_purified,
+                    "nikay_house_no": nv.get("house_no") or "",
+                    "nikay_age": nv.get("age"),
+                    "nikay_gender": nv.get("gender") or "पुरुष",
+                    "nikay_part_no": nv.get("part_no") or "",
+                    "nikay_ward_no": nv.get("ward_no") or "",
+                    "nikay_ward_name": nv.get("ward_name") or "",
+                    "nikay_body_name": nv.get("body_name") or "",
+                    "is_nikay_duplicate": is_dup,
+                    "duplicate_group_id": root,
+                    "duplicate_count": len(members),
+                    "duplicate_serials": dup_serials,
+                    "is_matched": is_matched,
+                    "match_tier": m_info["tier"] if m_info else None,
+                    "match_score": m_info["score"] if m_info else 0,
+                    "age_diff": m_info["age_diff"] if m_info else None,
+                    "vs_voter": vs_voter_data
+                }
+                all_records.append(rec)
+
+            duplicate_clusters_count = sum(1 for c in clusters.values() if len(c) > 1)
+            total_nikay = len(nikay_voters)
+            matched_pct = round((matched_voters_count / total_nikay * 100), 1) if total_nikay > 0 else 0.0
+
+            # 6. Apply filter_status if requested
+            filtered_records = all_records
+            if filter_status == "matched":
+                filtered_records = [r for r in all_records if r["is_matched"]]
+            elif filter_status == "unmatched":
+                filtered_records = [r for r in all_records if not r["is_matched"]]
+            elif filter_status == "duplicate":
+                filtered_records = [r for r in all_records if r["is_nikay_duplicate"]]
+
+            # 7. Apply live voter search if provided (supporting text + phonetic soundex)
+            if search and search.strip():
+                s_raw = search.strip()
+                s_clean = _clean_ocr_text(s_raw)
+                s_norm = normalize_devanagari(s_clean).lower()
+                s_phon = get_phonetic_key(s_clean).replace(" ", "")
+
+                def matches_search(rec: Dict[str, Any]) -> bool:
+                    # S.No or House No
+                    if s_raw == str(rec.get("nikay_serial_no") or ""):
+                        return True
+                    if s_raw in str(rec.get("nikay_house_no") or ""):
+                        return True
+                    # Text & Normalized in Nikay Name / Rel
+                    n_raw = rec.get("nikay_name") or ""
+                    r_raw = rec.get("nikay_relation_name") or ""
+                    if s_raw.lower() in n_raw.lower() or s_raw.lower() in r_raw.lower():
+                        return True
+                    n_clean = _clean_ocr_text(n_raw)
+                    r_clean = _clean_ocr_text(r_raw)
+                    if s_norm and (s_norm in normalize_devanagari(n_clean) or s_norm in normalize_devanagari(r_clean)):
+                        return True
+                    # Phonetic match (soundex)
+                    if s_phon:
+                        n_phon = get_phonetic_key(n_clean).replace(" ", "")
+                        r_phon = get_phonetic_key(r_clean).replace(" ", "")
+                        if s_phon in n_phon or s_phon in r_phon:
+                            return True
+                    # Vidhan Sabha fields
+                    vs = rec.get("vs_voter") or {}
+                    if vs:
+                        if s_raw == str(vs.get("serial_no") or "") or s_raw == str(vs.get("part_no") or ""):
+                            return True
+                        if s_raw.upper() in (vs.get("epic_no") or "").upper():
+                            return True
+                        vs_n = vs.get("name") or ""
+                        vs_r = vs.get("relation_name") or ""
+                        if s_raw.lower() in vs_n.lower() or s_raw.lower() in vs_r.lower():
+                            return True
+                        vs_n_clean = _clean_ocr_text(vs_n)
+                        vs_r_clean = _clean_ocr_text(vs_r)
+                        if s_norm and (s_norm in normalize_devanagari(vs_n_clean) or s_norm in normalize_devanagari(vs_r_clean)):
+                            return True
+                        if s_phon:
+                            vs_n_phon = get_phonetic_key(vs_n_clean).replace(" ", "")
+                            vs_r_phon = get_phonetic_key(vs_r_clean).replace(" ", "")
+                            if s_phon in vs_n_phon or s_phon in vs_r_phon:
+                                return True
+                    return False
+
+                filtered_records = [r for r in filtered_records if matches_search(r)]
+
+            polling_booth = nikay_voters[0].get("polling_booth") or ""
+            purified_devanagari_count = sum(1 for r in all_records if r.get("is_devanagari_purified"))
+            purified_samples = []
+            for r in all_records:
+                if r.get("is_devanagari_purified"):
+                    purified_samples.append({
+                        "serial_no": r.get("nikay_serial_no"),
+                        "raw_name": r.get("nikay_name"),
+                        "clean_name": r.get("nikay_name_clean"),
+                        "raw_rel": r.get("nikay_relation_name"),
+                        "clean_rel": r.get("nikay_relation_name_clean")
+                    })
+                    if len(purified_samples) >= 20:
+                        break
+
+            return {
+                "success": True,
+                "metadata": {
+                    "body_name": body_name or (nikay_voters[0].get("body_name") if nikay_voters else ""),
+                    "ward_no": ward_no or (nikay_voters[0].get("ward_no") if nikay_voters else ""),
+                    "part_no": part_no or (nikay_voters[0].get("part_no") if nikay_voters else ""),
+                    "polling_booth": polling_booth,
+                    "total_nikay_voters": total_nikay,
+                    "matched_count": matched_voters_count,
+                    "matched_pct": matched_pct,
+                    "unmatched_count": total_nikay - matched_voters_count,
+                    "duplicate_voters_count": duplicate_voters_count,
+                    "duplicate_clusters_count": duplicate_clusters_count,
+                    "purified_devanagari_count": purified_devanagari_count,
+                    "purified_samples": purified_samples
+                },
+                "total_records": len(all_records),
+                "filtered_count": len(filtered_records),
+                "records": filtered_records
+            }
+
+    @classmethod
+    def generate_part_comparison_excel(
+        cls,
+        output_path: str,
+        part_no: str,
+        body_name: Optional[str] = None,
+        ward_no: Optional[str] = None,
+        filter_status: Optional[str] = "all",
+        db_id: Optional[str] = None
+    ) -> str:
+        """
+        Generates a professionally styled Excel report of the Nikay Part vs Vidhan Sabha comparison register.
+        Side-by-side presentation of Nikay voter details and matched Vidhan Sabha voter details.
+        """
+        data = cls.get_nikay_part_matched_register(
+            part_no=part_no,
+            body_name=body_name,
+            ward_no=ward_no,
+            filter_status=filter_status,
+            db_id=db_id
+        )
+        records = data.get("records", [])
+        meta = data.get("metadata", {})
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = f"भाग_{part_no}_मिलान_रजिस्टर"
+        ws.views.sheetView[0].showGridLines = True
+
+        # Styles
+        title_fill = PatternFill(start_color="1E1B4B", end_color="1E1B4B", fill_type="solid")
+        meta_fill = PatternFill(start_color="EEF2FF", end_color="EEF2FF", fill_type="solid")
+        nikay_grp_fill = PatternFill(start_color="312E81", end_color="312E81", fill_type="solid")
+        vs_grp_fill = PatternFill(start_color="065F46", end_color="065F46", fill_type="solid")
+        nikay_hdr_fill = PatternFill(start_color="4338CA", end_color="4338CA", fill_type="solid")
+        vs_hdr_fill = PatternFill(start_color="047857", end_color="047857", fill_type="solid")
+        status_hdr_fill = PatternFill(start_color="B45309", end_color="B45309", fill_type="solid")
+
+        white_bold_12 = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
+        white_bold_10 = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        dark_bold_10 = Font(name="Calibri", size=10, bold=True, color="1E1B4B")
+        cell_font = Font(name="Calibri", size=10)
+        bold_cell_font = Font(name="Calibri", size=10, bold=True)
+        unmatched_font = Font(name="Calibri", size=10, italic=True, color="94A3B8")
+        dup_font = Font(name="Calibri", size=9, bold=True, color="DC2626")
+
+        matched_row_fill = PatternFill(start_color="F0FDF4", end_color="F0FDF4", fill_type="solid")
+        unmatched_row_fill = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+        dup_badge_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+
+        center_align = Alignment(horizontal="center", vertical="center")
+        left_align = Alignment(horizontal="left", vertical="center")
+        center_wrap = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        thin_border = Border(
+            left=Side(style='thin', color="CBD5E1"),
+            right=Side(style='thin', color="CBD5E1"),
+            top=Side(style='thin', color="CBD5E1"),
+            bottom=Side(style='thin', color="CBD5E1")
+        )
+
+        # Row 1: Title Banner
+        ws.merge_cells("A1:P1")
+        ws["A1"] = f"🗳️ नगर निकाय मतदाता सूची - विधान सभा मिलान रजिस्टर (Nikay Part vs Assembly Roll)"
+        ws["A1"].font = white_bold_12
+        ws["A1"].fill = title_fill
+        ws["A1"].alignment = center_align
+        ws.row_dimensions[1].height = 28
+
+        # Row 2: Metadata Banner
+        ws.merge_cells("A2:P2")
+        meta_text = (
+            f"निकाय: {meta.get('body_name') or '-'} | "
+            f"वार्ड: {meta.get('ward_no') or '-'} | "
+            f"भाग सं०: {meta.get('part_no') or '-'} | "
+            f"मतदान स्थल: {meta.get('polling_booth') or '-'} | "
+            f"कुल निकाय वोट: {meta.get('total_nikay_voters', 0):,} | "
+            f"वि०स० में मिले: {meta.get('matched_count', 0):,} ({meta.get('matched_pct', 0)}%) | "
+            f"निकाय में डुप्लीकेट: {meta.get('duplicate_voters_count', 0):,}"
+        )
+        ws["A2"] = meta_text
+        ws["A2"].font = dark_bold_10
+        ws["A2"].fill = meta_fill
+        ws["A2"].alignment = center_align
+        ws.row_dimensions[2].height = 22
+
+        # Row 3: Super Group Headers
+        ws.merge_cells("A3:G3")
+        ws["A3"] = "🏛️ नगर निकाय मतदाता विवरण (SEC UP Electoral Roll)"
+        ws["A3"].font = white_bold_10
+        ws["A3"].fill = nikay_grp_fill
+        ws["A3"].alignment = center_align
+
+        ws.merge_cells("H3:N3")
+        ws["H3"] = "🇮🇳 विधान सभा मतदाता विवरण (Assembly Master Roll)"
+        ws["H3"].font = white_bold_10
+        ws["H3"].fill = vs_grp_fill
+        ws["H3"].alignment = center_align
+
+        ws.merge_cells("O3:P3")
+        ws["O3"] = "🔍 मिलान व स्थिति"
+        ws["O3"].font = white_bold_10
+        ws["O3"].fill = status_hdr_fill
+        ws["O3"].alignment = center_align
+        ws.row_dimensions[3].height = 22
+
+        # Row 4: Column Headers
+        headers = [
+            ("A4", "क्र०", 8),
+            ("B4", "निकाय मतदाता का नाम", 22),
+            ("C4", "सम्बन्ध", 10),
+            ("D4", "पिता / पति का नाम", 22),
+            ("E4", "मकान सं०", 10),
+            ("F4", "आयु", 8),
+            ("G4", "लिंग", 8),
+            ("H4", "वि०स० भाग", 11),
+            ("I4", "वि०स० क्र०", 11),
+            ("J4", "वि०स० मतदाता का नाम", 22),
+            ("K4", "सम्बन्ध", 10),
+            ("L4", "वि०स० पिता/पति का नाम", 22),
+            ("M4", "वि०स० मकान", 10),
+            ("N4", "वि०स० आयु/लिंग", 14),
+            ("O4", "वि०स० EPIC सं०", 18),
+            ("P4", "मिलान प्रकार व निकाय स्थिति", 26)
+        ]
+
+        ws.row_dimensions[4].height = 25
+        for cell_ref, text, col_width in headers:
+            col_letter = cell_ref[0] if cell_ref[1] == '4' else cell_ref[:2]
+            ws.column_dimensions[col_letter].width = col_width
+            cell = ws[cell_ref]
+            cell.value = text
+            cell.font = white_bold_10
+            cell.alignment = center_wrap
+            cell.border = thin_border
+            if cell_ref[0] in ['A', 'B', 'C', 'D', 'E', 'F', 'G']:
+                cell.fill = nikay_hdr_fill
+            elif cell_ref[0] in ['H', 'I', 'J', 'K', 'L', 'M', 'N', 'O']:
+                cell.fill = vs_hdr_fill
+            else:
+                cell.fill = status_hdr_fill
+
+        # Data Rows
+        current_row = 5
+        for r in records:
+            ws.row_dimensions[current_row].height = 20
+            is_matched = r.get("is_matched", False)
+            is_dup = r.get("is_nikay_duplicate", False)
+            vs = r.get("vs_voter") or {}
+
+            # Status note for Excel
+            status_parts = []
+            if is_dup:
+                dup_str = ", ".join(str(s) for s in r.get("duplicate_serials", []) if s is not None)
+                status_parts.append(f"निकाय में डबल ({dup_str})")
+            if is_matched:
+                status_parts.append(f"{r.get('match_tier') or 'मिलान हुआ'}")
+            else:
+                status_parts.append("वि०स० में अप्राप्त")
+            full_status = " | ".join(status_parts)
+
+            row_data = [
+                (r.get("nikay_serial_no") or current_row - 4, center_align, bold_cell_font),
+                (r.get("nikay_name") or "", left_align, bold_cell_font),
+                (r.get("nikay_relation_type") or "पिता", center_align, cell_font),
+                (r.get("nikay_relation_name") or "", left_align, cell_font),
+                (r.get("nikay_house_no") or "", center_align, cell_font),
+                (r.get("nikay_age") or "", center_align, cell_font),
+                (r.get("nikay_gender") or "", center_align, cell_font),
+                # Vidhan Sabha
+                (vs.get("part_no") or "—", center_align, bold_cell_font if is_matched else unmatched_font),
+                (vs.get("serial_no") or "—", center_align, bold_cell_font if is_matched else unmatched_font),
+                (vs.get("name") or "—", left_align, bold_cell_font if is_matched else unmatched_font),
+                (vs.get("relation_type") or "—" if is_matched else "—", center_align, cell_font if is_matched else unmatched_font),
+                (vs.get("relation_name") or "—", left_align, cell_font if is_matched else unmatched_font),
+                (vs.get("house_no") or "—", center_align, cell_font if is_matched else unmatched_font),
+                (f"{vs.get('age') or ''} / {vs.get('gender') or ''}" if is_matched else "—", center_align, cell_font if is_matched else unmatched_font),
+                (vs.get("epic_no") or "—", center_align, bold_cell_font if is_matched else unmatched_font),
+                # Status
+                (full_status, left_align, dup_font if is_dup else (bold_cell_font if is_matched else unmatched_font))
+            ]
+
+            row_fill = matched_row_fill if is_matched else unmatched_row_fill
+
+            for col_idx, (val, align, font) in enumerate(row_data, start=1):
+                col_letter = get_column_letter(col_idx)
+                cell = ws[f"{col_letter}{current_row}"]
+                cell.value = val
+                cell.font = font
+                cell.alignment = align
+                cell.border = thin_border
+                cell.fill = row_fill
+
+            current_row += 1
+
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
+        wb.save(output_path)
+        return output_path
+
 

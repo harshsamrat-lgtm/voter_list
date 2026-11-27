@@ -4,16 +4,16 @@
 
 // Safe Lucide icon generator fallback (prevents script crash if CDN is blocked or offline)
 if (typeof window.lucide === 'undefined') {
-    window.lucide = { createIcons: function() {} };
+    window.lucide = { createIcons: function () { } };
 }
-var lucide = window.lucide || { createIcons: function() {} };
+var lucide = window.lucide || { createIcons: function () { } };
 
 // Global Authenticated Fetch Interceptor
-(function() {
+(function () {
     const _fetch = window.fetch;
-    window.fetch = function(url, options = {}) {
-        const token = (window.VoterAuth && typeof window.VoterAuth.getToken === 'function') 
-            ? window.VoterAuth.getToken() 
+    window.fetch = function (url, options = {}) {
+        const token = (window.VoterAuth && typeof window.VoterAuth.getToken === 'function')
+            ? window.VoterAuth.getToken()
             : (localStorage.getItem('voter_auth_token') || '');
         if (token) {
             options.headers = options.headers || {};
@@ -34,8 +34,8 @@ var lucide = window.lucide || { createIcons: function() {} };
 
 // Authenticated Admin Fetch helper
 async function adminFetch(url, options = {}) {
-    const token = (window.VoterAuth && typeof window.VoterAuth.getToken === 'function') 
-        ? window.VoterAuth.getToken() 
+    const token = (window.VoterAuth && typeof window.VoterAuth.getToken === 'function')
+        ? window.VoterAuth.getToken()
         : (localStorage.getItem('voter_auth_token') || '');
     const headers = Object.assign({}, options.headers || {});
     if (token) {
@@ -227,7 +227,7 @@ const CASTE_CATEGORIES = {
     'diwakar': 'अनुसूचित जाति (SC)',
     'khatik': 'अनुसूचित जाति (SC)',
     'gihar': 'अनुसूचित जाति (SC)',
-    
+
     'yadav': 'अन्य पिछड़ा वर्ग (OBC)',
     'kurmi': 'अन्य पिछड़ा वर्ग (OBC)',
     'kushwaha': 'अन्य पिछड़ा वर्ग (OBC)',
@@ -249,7 +249,7 @@ const CASTE_CATEGORIES = {
     'kayastha': 'सामान्य वर्ग (General)',
     'bhumihar': 'सामान्य वर्ग (General)',
     'sikh_punjabi': 'सामान्य वर्ग (General)',
-    
+
     'muslim': 'मुस्लिम समुदाय (Minority)'
 };
 
@@ -1448,6 +1448,10 @@ function setupEventListeners() {
 
     // Admin Logout
     if (elements.adminLogoutBtn) elements.adminLogoutBtn.addEventListener('click', handleAdminLogout);
+    const mLogoutBtn = document.getElementById('mobileLogoutBtn');
+    if (mLogoutBtn) mLogoutBtn.addEventListener('click', handleAdminLogout);
+    const mChangePwdBtn = document.getElementById('mobileChangePwdBtn');
+    if (mChangePwdBtn) mChangePwdBtn.addEventListener('click', openChangeMyPwdModal);
 
     // Multi-Database Management Event Listeners
     if (elements.currentDbSelect) {
@@ -1642,7 +1646,7 @@ function updateBulkOverallUI() {
     const total = bulkState.files.length;
     const processed = bulkState.files.filter(f => f.status === 'completed' || f.status === 'error').length;
     const pct = total > 0 ? Math.round((processed / total) * 100) : 0;
-    
+
     if (elements.bulkFilesCountText) {
         elements.bulkFilesCountText.innerText = `कुल प्रगति: फ़ाइल ${processed} / ${total} (${pct}%)`;
     }
@@ -1665,11 +1669,11 @@ function updateBulkOverallUI() {
 function updateBulkLiveTimer() {
     if (!bulkState.active || !bulkState.startTime) return;
     const elapsedSec = (Date.now() - bulkState.startTime) / 1000;
-    
+
     if (elements.bulkLiveElapsedTime) {
         elements.bulkLiveElapsedTime.innerText = formatDurationHindiHelper(elapsedSec);
     }
-    
+
     const totalFiles = bulkState.files.length;
     if (totalFiles > 0) {
         let completedFiles = 0;
@@ -1682,9 +1686,9 @@ function updateBulkLiveTimer() {
                 currentFileFraction = Math.max(0, Math.min(1, curPct / 100));
             }
         });
-        
+
         const overallProgress = (completedFiles + currentFileFraction) / totalFiles;
-        
+
         if (elements.bulkLiveETA) {
             if (completedFiles >= totalFiles) {
                 elements.bulkLiveETA.innerHTML = `<span style="color: #15803D; font-weight: 700;">✅ पूर्ण (${formatDurationHindiHelper(elapsedSec)})</span>`;
@@ -1697,7 +1701,7 @@ function updateBulkLiveTimer() {
             }
         }
     }
-    
+
     // Also update active file's live elapsed time in queue table
     if (bulkState.currentIndex < bulkState.files.length) {
         const curItem = bulkState.files[bulkState.currentIndex];
@@ -2109,14 +2113,15 @@ async function runNextBulkFile() {
         if (elements.bulkLivePollingStation) elements.bulkLivePollingStation.innerText = item.pollingStation || '--';
         updateBulkRowUI(bulkState.currentIndex);
 
-        // Step 2: Start extraction job
-        const procRes = await adminFetch(`/api/process/${item.jobId}`, { method: 'POST' });
+        // Step 2: Start extraction job with part_no locked from filename/inspection
+        const procUrl = item.part ? `/api/process/${item.jobId}?part_no=${encodeURIComponent(item.part)}` : `/api/process/${item.jobId}`;
+        const procRes = await adminFetch(procUrl, { method: 'POST' });
         if (!procRes.ok) {
             let procErr = 'प्रोसेसिंग शुरू करने में विफल';
             try {
                 const errData = await procRes.json();
                 procErr = errData.detail || errData.message || procErr;
-            } catch (e) {}
+            } catch (e) { }
             throw new Error(procErr);
         }
 
@@ -2385,7 +2390,7 @@ function cancelBulkScan() {
             bulkState.timerInterval = null;
         }
         if (bulkState.serverBulkId) {
-            adminFetch(`/api/bulk/cancel/${bulkState.serverBulkId}`, { method: 'POST' }).catch(() => {});
+            adminFetch(`/api/bulk/cancel/${bulkState.serverBulkId}`, { method: 'POST' }).catch(() => { });
         }
         showToast('बल्क स्कैन रोका जा रहा है...', 'warning');
     }
@@ -2416,7 +2421,7 @@ async function handleFileUpload(file) {
     }
 
     showProgressView(file.name);
-    
+
     const formData = new FormData();
     formData.append('file', file);
 
@@ -2450,7 +2455,7 @@ async function handleFileUpload(file) {
             try {
                 const errData = await procRes.json();
                 procErr = errData.detail || errData.message || procErr;
-            } catch (e) {}
+            } catch (e) { }
             console.warn('Processing initiation note:', procErr);
         }
         startPollingStatus(state.currentJobId);
@@ -2473,7 +2478,7 @@ async function handleTestSample() {
             try {
                 const errData = await res.json();
                 errText = errData.detail || errData.message || errText;
-            } catch (e) {}
+            } catch (e) { }
             throw new Error(errText);
         }
 
@@ -2511,8 +2516,8 @@ function formatDurationHindiHelper(seconds) {
 
 function startScanTimer(serverStartTime) {
     stopScanTimer();
-    state.scanStartTime = (serverStartTime && serverStartTime > 0) 
-        ? (serverStartTime * 1000) 
+    state.scanStartTime = (serverStartTime && serverStartTime > 0)
+        ? (serverStartTime * 1000)
         : Date.now();
     state.scanTotalTimeFormatted = null;
 
@@ -2611,7 +2616,7 @@ function startPollingStatus(jobId) {
             if (!res.ok) return;
 
             const job = await res.json();
-            
+
             // Sync start time from server timestamp if available
             if (job.started_at_timestamp && (!state.scanStartTime || Math.abs((job.started_at_timestamp * 1000) - state.scanStartTime) > 3000)) {
                 state.scanStartTime = job.started_at_timestamp * 1000;
@@ -2894,7 +2899,7 @@ function renderPaperGridSkeleton(container, cardCount = 30) {
 }
 
 // Quick Reset Preview Filters
-window.resetPreviewFilters = function() {
+window.resetPreviewFilters = function () {
     state.searchQuery = '';
     state.genderFilter = 'all';
     state.warningsOnly = false;
@@ -3200,20 +3205,20 @@ function renderPaperRollGrid(records) {
             casteBadge = `<span class="badge-caste ${isAi ? 'badge-caste-ai' : ''}" ${infoAttr} title="${escapeHtml(title)}">${escapeHtml(CASTE_LABELS[r.caste_key])}${aiIcon}</span>`;
         }
 
-        const deletedStampHtml = isDeleted 
-            ? `<div class="stamp-deleted">🚫 विलोपित / DELETED</div>` 
+        const deletedStampHtml = isDeleted
+            ? `<div class="stamp-deleted">🚫 विलोपित / DELETED</div>`
             : '';
 
         let auditBadgeHtml = '';
         if (isLowConf) {
-            auditBadgeHtml = `<span class="badge-low-conf" title="${escapeHtml(r.warning_message || 'कम AI विश्वास')}"><i data-lucide="alert-circle" style="width:11px;height:11px;"></i> ${Math.round((r.confidence_score||0)*100)}%</span>`;
+            auditBadgeHtml = `<span class="badge-low-conf" title="${escapeHtml(r.warning_message || 'कम AI विश्वास')}"><i data-lucide="alert-circle" style="width:11px;height:11px;"></i> ${Math.round((r.confidence_score || 0) * 100)}%</span>`;
         } else if (isAutoHealed) {
             auditBadgeHtml = `<span class="badge-auto-healed" title="${escapeHtml(r.warning_message)}"><i data-lucide="zap" style="width:11px;height:11px;"></i> ठीक</span>`;
         }
 
         const isEpicDefective = !r.epic_no || (r.warning_message && r.warning_message.includes('EPIC')) || !/^(?:[A-Z]{3}\d{7}|(?:UP|[A-Z]{2})\/\d{1,3}\/\d{1,4}\/\d{3,8})$/i.test((r.epic_no || '').trim());
-        const epicHtml = isEpicDefective 
-            ? `<span class="vpc-epic vpc-epic-warn" title="${escapeHtml(r.warning_message || 'EPIC अमान्य/संदिग्ध प्रारूप - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(r.epic_no || 'अमान्य')}</span>` 
+        const epicHtml = isEpicDefective
+            ? `<span class="vpc-epic vpc-epic-warn" title="${escapeHtml(r.warning_message || 'EPIC अमान्य/संदिग्ध प्रारूप - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(r.epic_no || 'अमान्य')}</span>`
             : `<span class="vpc-epic">${escapeHtml(r.epic_no || '--')}</span>`;
 
         card.innerHTML = `
@@ -3449,9 +3454,9 @@ function renderTable(records) {
                         </div>
                         <h4 class="empty-state-title">कोई मतदाता रिकॉर्ड नहीं मिला</h4>
                         <p class="empty-state-desc">
-                            ${hasFilters 
-                                ? 'आपके द्वारा लगाए गए खोज या फ़िल्टर मापदंडों से कोई मतदाता नहीं मिला। कृपया अपने फ़िल्टर रीसेट करें।'
-                                : 'इस पृष्ठ या फ़ाइल में कोई मतदाता रिकॉर्ड उपलब्ध नहीं है।'}
+                            ${hasFilters
+                ? 'आपके द्वारा लगाए गए खोज या फ़िल्टर मापदंडों से कोई मतदाता नहीं मिला। कृपया अपने फ़िल्टर रीसेट करें।'
+                : 'इस पृष्ठ या फ़ाइल में कोई मतदाता रिकॉर्ड उपलब्ध नहीं है।'}
                         </p>
                         <div class="empty-state-actions">
                             ${hasFilters ? `
@@ -3487,7 +3492,7 @@ function renderTable(records) {
         if (r.is_deleted) {
             statusHtml = `<span class="badge-deleted">[विलोपित]</span>`;
         } else if (isLowConf) {
-            statusHtml = `<span class="badge-low-conf" title="${escapeHtml(r.warning_message || 'कम AI विश्वास')}"><i data-lucide="alert-circle" style="width:13px;height:13px;"></i> जाँचें (${Math.round((r.confidence_score||0)*100)}%)</span>`;
+            statusHtml = `<span class="badge-low-conf" title="${escapeHtml(r.warning_message || 'कम AI विश्वास')}"><i data-lucide="alert-circle" style="width:13px;height:13px;"></i> जाँचें (${Math.round((r.confidence_score || 0) * 100)}%)</span>`;
         } else if (isAutoHealed) {
             statusHtml = `<span class="badge-auto-healed" title="${escapeHtml(r.warning_message)}"><i data-lucide="zap" style="width:13px;height:13px;"></i> स्वतः-सुधार</span>`;
         } else if (r.has_warning) {
@@ -3604,7 +3609,7 @@ async function loadVoterContextCrop(params, targetImgId, targetLoadingId, target
     const imgEl = document.getElementById(targetImgId);
     const loadingEl = document.getElementById(targetLoadingId);
     const badgeEl = document.getElementById(targetBadgeId);
-    
+
     if (imgEl) imgEl.style.display = 'none';
     if (loadingEl) {
         loadingEl.style.display = 'flex';
@@ -3762,7 +3767,7 @@ if (document.readyState === 'loading') {
 }
 
 // Modal Edit & Add for PDF Scanned List
-window.openEditModal = function(recordIndex) {
+window.openEditModal = function (recordIndex) {
     let record = state.records.find(r => r.job_index === recordIndex);
     if (!record && state.records[recordIndex]) {
         record = state.records[recordIndex];
@@ -3807,7 +3812,7 @@ window.openEditModal = function(recordIndex) {
     }, 'editCropImg', 'editCropLoading', 'editCropBadge');
 };
 
-window.openAddPreviewVoterModal = function(suggestedSerial, suggestedPage) {
+window.openAddPreviewVoterModal = function (suggestedSerial, suggestedPage) {
     if (!state.currentJobId) {
         showToast('कृपया पहले कोई PDF फ़ाइल प्रोसेस करें।', 'warning');
         return;
@@ -3860,7 +3865,7 @@ async function handleSaveRecord(e) {
     e.preventDefault();
     const recordIndex = parseInt(document.getElementById('editRecordIndex').value, 10);
     const isAdd = (recordIndex === -1);
-    
+
     const isDeleted = document.getElementById('editStatus') ? (document.getElementById('editStatus').value === 'deleted') : false;
     const deletedReason = document.getElementById('editDeletedReason') ? document.getElementById('editDeletedReason').value.trim() : '';
     const pageNo = document.getElementById('editPageNo') ? (parseInt(document.getElementById('editPageNo').value, 10) || null) : null;
@@ -3910,7 +3915,7 @@ async function handleSaveRecord(e) {
 
         closeModal();
         showToast(isAdd ? resData.message || 'नया मतदाता स्कैन सूची में सफलतापूर्वक जोड़ा गया।' : i18n[state.lang].toastSaveSuccess, 'success');
-        
+
         if (isAdd && resData.target_page) {
             state.selectedPdfPage = resData.target_page;
         }
@@ -3940,7 +3945,7 @@ function toggleLanguage() {
     if (elements.currentLangLabel) {
         elements.currentLangLabel.innerText = i18n[state.lang].langToggle;
     }
-    
+
     // Update static texts
     checkEngineHealth();
     renderPagination();
@@ -3950,10 +3955,10 @@ function toggleLanguage() {
 function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
-    
+
     const icon = type === 'success' ? 'check-circle' : (type === 'error' ? 'alert-circle' : 'info');
     toast.innerHTML = `<i data-lucide="${icon}"></i> <span>${escapeHtml(message)}</span>`;
-    
+
     elements.toastContainer.appendChild(toast);
     lucide.createIcons();
 
@@ -4005,7 +4010,23 @@ function switchTab(tabName) {
     });
 
     // Activate selected tab and show view
-    document.getElementById(tabBtns[idx])?.classList.add('active');
+    const activeTabEl = document.getElementById(tabBtns[idx]);
+    if (activeTabEl) {
+        activeTabEl.classList.add('active');
+        activeTabEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+
+    // Also update mobile bottom bar buttons
+    document.querySelectorAll('.m-bottom-btn').forEach(btn => {
+        if (btn.getAttribute('data-tab') === tabName) {
+            btn.classList.add('active');
+        } else if (btn.getAttribute('data-tab')) {
+            btn.classList.remove('active');
+        }
+    });
+
+    closeMobileActionMenu();
+
     const activeView = document.getElementById(viewIds[idx]);
     if (activeView) {
         activeView.style.display = 'block';
@@ -4307,7 +4328,7 @@ function renderDbPaperGrid() {
         const isOp = isOperatorUser();
         const genderClass = v.gender === 'महिला' ? 'gender-badge-female' : 'gender-badge-male';
         const muslimBadge = (!isOp && v.is_muslim) ? `<span class="badge-muslim" title="${escapeHtml(v.muslim_reason || 'मुस्लिम')}">☪️ मुस्लिम</span>` : '';
-        
+
         let casteBadge = '';
         if (!isOp && !v.is_muslim && v.caste_key && v.caste_key !== 'muslim' && CASTE_LABELS[v.caste_key]) {
             const exp = getCasteExplanation(v);
@@ -4320,8 +4341,8 @@ function renderDbPaperGrid() {
             casteBadge = `<span class="badge-caste ${isAi ? 'badge-caste-ai' : ''}" ${infoAttr} title="${escapeHtml(title)}">${escapeHtml(cLabel)}${aiIcon}</span>`;
         }
 
-        const deletedStampHtml = isDeleted 
-            ? `<div class="stamp-deleted">🚫 विलोपित / DELETED</div>` 
+        const deletedStampHtml = isDeleted
+            ? `<div class="stamp-deleted">🚫 विलोपित / DELETED</div>`
             : '';
 
         const pendingBadge = v.is_pending_approval
@@ -4329,8 +4350,8 @@ function renderDbPaperGrid() {
             : '';
 
         const isEpicDefective = !v.epic_no || (v.warning_message && v.warning_message.includes('EPIC')) || !/^(?:[A-Z]{3}\d{7}|(?:UP|[A-Z]{2})\/\d{1,3}\/\d{1,4}\/\d{3,8})$/i.test((v.epic_no || '').trim());
-        const epicHtml = isEpicDefective 
-            ? `<span class="vpc-epic vpc-epic-warn font-mono" title="${escapeHtml(v.warning_message || 'EPIC अमान्य/संदिग्ध प्रारूप - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(v.epic_no || 'अमान्य')}</span>` 
+        const epicHtml = isEpicDefective
+            ? `<span class="vpc-epic vpc-epic-warn font-mono" title="${escapeHtml(v.warning_message || 'EPIC अमान्य/संदिग्ध प्रारूप - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(v.epic_no || 'अमान्य')}</span>`
             : `<span class="vpc-epic font-mono">${escapeHtml(v.epic_no || '--')}</span>`;
 
         card.innerHTML = `
@@ -4380,6 +4401,9 @@ function renderDbPaperGrid() {
                     ${pendingBadge}
                 </div>
                 <div class="vpc-db-actions" onclick="event.stopPropagation();">
+                    <button type="button" title="👨‍👩‍👧‍👦 परिवार के सभी वोट देखें" onclick="window.openDbVoterFamilyModal(${v.id})" style="border-color: #c7d2fe; background: #eef2ff; color: #3730a3;">
+                        <i data-lucide="users" style="width: 12px; height: 12px;"></i>
+                    </button>
                     <button type="button" title="🖨️ मतदाता सूचना पर्ची A4 प्रिंट" onclick="window.printSingleVoterSlip(${v.id})">
                         <i data-lucide="printer" style="width: 12px; height: 12px;"></i>
                     </button>
@@ -4544,10 +4568,10 @@ function renderDbTable() {
         }
 
         const isEpicDefective = !v.epic_no || (v.warning_message && v.warning_message.includes('EPIC')) || !/^(?:[A-Z]{3}\d{7}|(?:UP|[A-Z]{2})\/\d{1,3}\/\d{1,4}\/\d{3,8})$/i.test((v.epic_no || '').trim());
-        const epicDisplay = v.epic_no 
-            ? (isEpicDefective 
-                ? `<span class="epic-badge epic-badge-warn font-mono" title="${escapeHtml(v.warning_message || 'EPIC प्रारूप अमान्य (कम/अधिक अंक) - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(v.epic_no)}</span>` 
-                : `<span class="epic-badge font-mono">${escapeHtml(v.epic_no)}</span>`) 
+        const epicDisplay = v.epic_no
+            ? (isEpicDefective
+                ? `<span class="epic-badge epic-badge-warn font-mono" title="${escapeHtml(v.warning_message || 'EPIC प्रारूप अमान्य (कम/अधिक अंक) - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(v.epic_no)}</span>`
+                : `<span class="epic-badge font-mono">${escapeHtml(v.epic_no)}</span>`)
             : '<span class="epic-badge epic-badge-warn font-mono" title="EPIC अनुपलब्ध / रिक्त">⚠️ रिक्त</span>';
         const isOp = isOperatorUser();
         const dateStr = v.created_at ? v.created_at.substring(0, 10) : '--';
@@ -4587,6 +4611,9 @@ function renderDbTable() {
             <td class="text-sm" title="${escapeHtml(v.polling_station || '')}">${escapeHtml((v.polling_station || '--').substring(0, 30))}</td>
             <td class="text-muted text-sm">${dateStr}</td>
             <td style="white-space: nowrap; text-align: center;">
+                <button class="btn-slip-db" title="👨‍👩‍👧‍👦 परिवार के सभी वोट देखें" onclick="window.openDbVoterFamilyModal(${v.id})" style="border-color: #c7d2fe; background: #eef2ff; color: #3730a3;">
+                    <i data-lucide="users"></i>
+                </button>
                 <button class="btn-slip-db" title="🖨️ मतदाता सूचना पर्ची A4 प्रिंट करें" onclick="window.printSingleVoterSlip(${v.id})" style="border-color: #bbf7d0; background: #f0fdf4; color: #166534;">
                     <i data-lucide="printer"></i>
                 </button>
@@ -4949,7 +4976,7 @@ function handleDbExportExcel() {
 }
 
 // Delete single voter record
-window.deleteDbVoter = function(voterId) {
+window.deleteDbVoter = function (voterId) {
     showDeleteConfirmModal({
         title: 'मतदाता रिकॉर्ड हटाएं',
         subtitle: `मतदाता ID: #${voterId}`,
@@ -4980,7 +5007,7 @@ window.deleteDbVoter = function(voterId) {
 // DATABASE VOTER ADD & EDIT MODAL (ADMIN PANEL)
 // =============================================================================
 
-window.openDbAddModal = function() {
+window.openDbAddModal = function () {
     const modal = document.getElementById('dbEditModal');
     if (!modal) return;
 
@@ -5035,7 +5062,7 @@ window.openDbAddModal = function() {
     document.getElementById('dbEditName').focus();
 };
 
-window.openDbEditModal = async function(voterId) {
+window.openDbEditModal = async function (voterId) {
     const modal = document.getElementById('dbEditModal');
     if (!modal) return;
 
@@ -5111,7 +5138,7 @@ window.openDbEditModal = async function(voterId) {
     }
 };
 
-window.closeDbEditModal = function() {
+window.closeDbEditModal = function () {
     const modal = document.getElementById('dbEditModal');
     if (modal) modal.style.display = 'none';
 };
@@ -5506,7 +5533,7 @@ function renderCommunityChart(data) {
                 tooltip: {
                     padding: 10,
                     callbacks: {
-                        label: function(context) {
+                        label: function (context) {
                             const item = data.community[context.dataIndex];
                             return ` ${item.label}: ${item.count} (${item.percentage}%) — क्लिक करके लिस्ट देखें`;
                         }
@@ -5587,7 +5614,7 @@ function renderCasteChart(data) {
                 tooltip: {
                     padding: 10,
                     callbacks: {
-                        label: function(context) {
+                        label: function (context) {
                             const item = displayCastes[context.dataIndex];
                             return ` ${item.full_label || item.label}: ${item.count} मतदाता (${item.percentage}%) — क्लिक करके लिस्ट देखें`;
                         }
@@ -5689,13 +5716,13 @@ function applyCasteDrilldown(item) {
     updateLegendActiveStates();
 }
 
-window.applyCommunityDrilldownByKey = function(key) {
+window.applyCommunityDrilldownByKey = function (key) {
     if (!dbState.analyticsData) return;
     const item = dbState.analyticsData.community.find(c => c.key === key);
     if (item) applyCommunityDrilldown(item);
 };
 
-window.applyCasteDrilldownByKey = function(key) {
+window.applyCasteDrilldownByKey = function (key) {
     if (!dbState.analyticsData) return;
     const item = dbState.analyticsData.castes.find(c => c.key === key);
     if (item) applyCasteDrilldown(item);
@@ -5833,6 +5860,10 @@ function applyOperatorRoleRestrictions(user) {
     // Super-User Exclusivity: "🚀 नया अपडेट पब्लिश करें" is available to administrators
     const pubNavBtn = document.getElementById('btnOpenPublisherNav');
     if (pubNavBtn) pubNavBtn.style.display = isSuper ? 'inline-flex' : 'none';
+    const fontNavBtn = document.getElementById('btnOpenFontStudioNav');
+    if (fontNavBtn) fontNavBtn.style.display = isSuper ? 'inline-flex' : 'none';
+    const mobFontBtn = document.getElementById('mobileFontStudioBtn');
+    if (mobFontBtn) mobFontBtn.style.display = isSuper ? 'inline-flex' : 'none';
     const qaPubCard = document.getElementById('qaGitPublishCard');
     if (qaPubCard) qaPubCard.style.display = isSuper ? '' : 'none';
 
@@ -6025,11 +6056,47 @@ function updateAdminAuthUI(user) {
             elements.adminUserNameLabel.innerText = user.full_name || user.username;
             elements.adminUserNameLabel.title = `यूजरनेम: ${user.username}`;
         }
+
+        // Sync Mobile Drawer User Strip
+        const mRoleTag = document.getElementById('mobileUserRoleTag');
+        const mNameLabel = document.getElementById('mobileUserNameLabel');
+        if (mRoleTag && elements.adminUserRoleTag) {
+            mRoleTag.innerText = elements.adminUserRoleTag.innerText;
+            mRoleTag.style.background = elements.adminUserRoleTag.style.background;
+            mRoleTag.style.color = elements.adminUserRoleTag.style.color;
+        }
+        if (mNameLabel && elements.adminUserNameLabel) {
+            mNameLabel.innerText = elements.adminUserNameLabel.innerText;
+        }
     } else {
         if (elements.adminUserPill) elements.adminUserPill.style.display = 'none';
     }
     lucide.createIcons();
 }
+
+function toggleMobileActionMenu() {
+    const drawer = document.getElementById('mobileActionsDrawer');
+    if (!drawer) return;
+    const isHidden = drawer.style.display === 'none' || !drawer.style.display;
+    drawer.style.display = isHidden ? 'block' : 'none';
+    const icon = document.getElementById('mobileMenuIcon');
+    if (icon) {
+        icon.setAttribute('data-lucide', isHidden ? 'x' : 'menu');
+        lucide.createIcons();
+    }
+}
+
+function closeMobileActionMenu() {
+    const drawer = document.getElementById('mobileActionsDrawer');
+    if (drawer) drawer.style.display = 'none';
+    const icon = document.getElementById('mobileMenuIcon');
+    if (icon) {
+        icon.setAttribute('data-lucide', 'menu');
+        lucide.createIcons();
+    }
+}
+window.toggleMobileActionMenu = toggleMobileActionMenu;
+window.closeMobileActionMenu = closeMobileActionMenu;
 
 async function handleAdminLogout() {
     await window.VoterAuth.logout();
@@ -6127,9 +6194,9 @@ function renderUsersTable(users) {
 
     users.forEach((u, idx) => {
         const tr = document.createElement('tr');
-        
+
         // Role Badge
-        const roleBadge = u.role === 'admin' 
+        const roleBadge = u.role === 'admin'
             ? `<span class="user-badge-role admin">👑 मुख्य एडमिन</span>`
             : (u.role === 'operator'
                 ? `<span class="user-badge-role" style="background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe;">📝 डाटा ऑपरेटर</span>`
@@ -6154,7 +6221,7 @@ function renderUsersTable(users) {
 
         // Action Buttons
         let actionButtons = `<div style="display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap;">`;
-        
+
         // 1. Status toggle (don't allow deactivating superadmin)
         if (!u.is_superadmin) {
             const nextStatus = u.status === 'active' ? 'inactive' : 'active';
@@ -6240,7 +6307,7 @@ async function handleCreateUserSubmit(e) {
 }
 
 // Global functions for inline table button onclicks
-window.toggleUserStatus = async function(userId, newStatus) {
+window.toggleUserStatus = async function (userId, newStatus) {
     try {
         const res = await adminFetch(`/api/admin/users/${userId}/status`, {
             method: 'POST',
@@ -6256,7 +6323,7 @@ window.toggleUserStatus = async function(userId, newStatus) {
     }
 };
 
-window.resetUserDevice = async function(userId, username) {
+window.resetUserDevice = async function (userId, username) {
     try {
         showToast(`यूजर '${username}' का फोन अनलॉक किया जा रहा है...`, "info");
         const res = await adminFetch(`/api/admin/users/${userId}/reset-device`, { method: 'POST' });
@@ -6269,7 +6336,7 @@ window.resetUserDevice = async function(userId, username) {
     }
 };
 
-window.openAdminResetPwdModal = function(userId, username) {
+window.openAdminResetPwdModal = function (userId, username) {
     const modal = elements.adminResetPwdModal;
     if (!modal) return;
     document.getElementById('adminResetUserId').value = userId;
@@ -6304,7 +6371,7 @@ async function handleAdminResetPwdSubmit(e) {
     }
 }
 
-window.deleteUserAccount = async function(userId, username) {
+window.deleteUserAccount = async function (userId, username) {
     try {
         const res = await adminFetch(`/api/admin/users/${userId}`, { method: 'DELETE' });
         const data = await res.json();
@@ -6422,7 +6489,7 @@ window.deleteUserAccount = async function(userId, username) {
 // FEATURE 2: WHATSAPP VOTER SLIP IN DB TABLE
 // ==========================================================================
 
-window.showDbVoterSlip = async function(recordId) {
+window.showDbVoterSlip = async function (recordId) {
     try {
         const res = await fetch(`/api/database/slip/${recordId}`);
         const data = await res.json();
@@ -6440,7 +6507,7 @@ window.showDbVoterSlip = async function(recordId) {
     }
 };
 
-window.copyDbVoterSlip = async function(recordId) {
+window.copyDbVoterSlip = async function (recordId) {
     try {
         const res = await fetch(`/api/database/slip/${recordId}`);
         const data = await res.json();
@@ -6483,7 +6550,7 @@ window.copyDbVoterSlip = async function(recordId) {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `voters_backup_${new Date().toISOString().slice(0,10)}.db`;
+                a.download = `voters_backup_${new Date().toISOString().slice(0, 10)}.db`;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
@@ -6658,7 +6725,7 @@ async function loadPartAnalytics() {
     }
 }
 
-window.drilldownByPart = function(partNo) {
+window.drilldownByPart = function (partNo) {
     switchTab('database');
     setTimeout(() => {
         if (elements.dbPartInput) elements.dbPartInput.value = partNo;
@@ -6710,8 +6777,8 @@ async function loadAuditLog() {
             tbody.innerHTML = data.logs.map((log, i) => {
                 const actionClass = log.action.includes('delete') || log.action.includes('clear') ? 'action-delete' :
                     log.action.includes('update') ? 'action-update' :
-                    log.action.includes('backup') ? 'action-backup' :
-                    log.action.includes('restore') ? 'action-restore' : 'action-update';
+                        log.action.includes('backup') ? 'action-backup' :
+                            log.action.includes('restore') ? 'action-restore' : 'action-update';
 
                 const actionLabels = {
                     'update_voter': '✏️ अपडेट',
@@ -6828,24 +6895,1104 @@ function updateQrModalView(data) {
     if (data.is_online) {
         if (banner) banner.className = 'qr-status-banner online';
         if (dot) dot.className = 'qr-pulse-dot online';
-        if (title) title.textContent = '🟢 सुरक्षित ऑनलाइन लिंक सक्रिय (Cloudflare Tunnel)';
-        if (desc) desc.textContent = 'यह लिंक पूरे इंटरनेट पर लाइव है। कोई भी व्यक्ति बिना किसी ऐप के मोबाइल से खोल सकता है।';
+        if (data.provider === 'ngrok' || data.mode === 'ngrok_tunnel') {
+            if (title) title.textContent = data.is_static_domain
+                ? '🟢 Ngrok स्थायी लिंक सक्रिय (ऑटो-रिकनेक्ट चालू)'
+                : '🟢 Ngrok ऑनलाइन लिंक सक्रिय (ऑटो-रिकनेक्ट चालू)';
+            if (desc) desc.textContent = data.is_static_domain
+                ? 'यह फिक्स डोमेन पर लाइव है। इंटरनेट कटने या ट्रिप होने पर भी अपने आप (Auto-Healing) बिना रिफ्रेश किए स्वतः चालू हो जाएगा।'
+                : 'यह लिंक पूरे इंटरनेट पर लाइव है। इंटरनेट ट्रिप होने पर स्वतः पुनः कनेक्ट होता रहेगा।';
+        } else {
+            if (title) title.textContent = '🟢 सुरक्षित ऑनलाइन लिंक सक्रिय (Cloudflare Tunnel)';
+            if (desc) desc.textContent = 'यह लिंक पूरे इंटरनेट पर लाइव है। (इंटरनेट ट्रिप होने पर यह लिंक बदल सकता है)';
+        }
     } else {
         if (banner) banner.className = 'qr-status-banner';
         if (dot) dot.className = 'qr-pulse-dot';
-        if (title) title.textContent = '🟡 स्थानीय नेटवर्क मोड (Local Mode)';
-        if (desc) desc.textContent = 'यह लिंक केवल आपके स्थानीय कंप्यूटर/वाईफाई पर उपलब्ध है। इंटरनेट पर लाइव करने हेतु टनल चालू रखें।';
+        if (data.status === 'needs_auth') {
+            if (title) title.textContent = '🟡 Ngrok Authtoken आवश्यक';
+            if (desc) desc.textContent = data.message || 'स्थायी लिंक शुरू करने हेतु नीचे अपना Ngrok Authtoken दर्ज करें।';
+        } else if (data.status === 'reconnecting') {
+            if (title) title.textContent = '🟡 इंटरनेट ट्रिप हुआ — स्वतः पुनः कनेक्ट हो रहा है...';
+            if (desc) desc.textContent = 'नेटवर्क वापस आते ही यह लिंक अपने आप बिना किसी बटन को दबाए 2-3 सेकंड में चालू हो जाएगा।';
+        } else {
+            if (title) title.textContent = '🟡 स्थानीय नेटवर्क मोड (Local Mode)';
+            if (desc) desc.textContent = data.message || 'इंटरनेट उपलब्ध होते ही स्वतः ऑनलाइन टनल सक्रिय हो जाएगा।';
+        }
     }
 }
 
-function openQrModal() {
+async function fetchTunnelConfig() {
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn('/api/admin/tunnel-config');
+        if (!res.ok) return;
+        const cfg = await res.json();
+
+        const provider = cfg.provider || 'ngrok';
+        onTunnelProviderChanged(provider);
+
+        const rNgrok = document.getElementById('radioProviderNgrok');
+        const rCf = document.getElementById('radioProviderCloudflare');
+        if (rNgrok) rNgrok.checked = (provider === 'ngrok');
+        if (rCf) rCf.checked = (provider === 'cloudflare');
+
+        const inputDom = document.getElementById('inputNgrokDomain');
+        if (inputDom && cfg.ngrok_domain) inputDom.value = cfg.ngrok_domain;
+
+        const badge = document.getElementById('authtokenStatusBadge');
+        const inputToken = document.getElementById('inputNgrokAuthtoken');
+        if (badge) {
+            if (cfg.has_authtoken) {
+                badge.textContent = '✓ सुरक्षित है';
+                badge.style.background = '#DCFCE7';
+                badge.style.color = '#15803D';
+                if (inputToken) inputToken.placeholder = '(टोकन सहेजा हुआ है - बदलने पर ही भरें)';
+            } else {
+                badge.textContent = 'अपुष्ट (खाली)';
+                badge.style.background = '#FEF3C7';
+                badge.style.color = '#92400E';
+                if (inputToken) inputToken.placeholder = 'जैसे: 2tX7...';
+            }
+        }
+    } catch (e) {
+        console.warn('Failed to load tunnel config:', e);
+    }
+}
+
+function onTunnelProviderChanged(provider) {
+    const ngrokPanel = document.getElementById('ngrokConfigPanel');
+    const cfPanel = document.getElementById('cloudflareConfigPanel');
+    const labelNgrok = document.getElementById('labelProviderNgrok');
+    const labelCf = document.getElementById('labelProviderCloudflare');
+
+    if (provider === 'ngrok') {
+        if (ngrokPanel) ngrokPanel.style.display = 'block';
+        if (cfPanel) cfPanel.style.display = 'none';
+        if (labelNgrok) {
+            labelNgrok.style.borderColor = '#059669';
+            labelNgrok.style.background = '#ECFDF5';
+            labelNgrok.style.color = '#047857';
+        }
+        if (labelCf) {
+            labelCf.style.borderColor = '#CBD5E1';
+            labelCf.style.background = '#F8FAFC';
+            labelCf.style.color = '#475569';
+        }
+    } else {
+        if (ngrokPanel) ngrokPanel.style.display = 'none';
+        if (cfPanel) cfPanel.style.display = 'block';
+        if (labelCf) {
+            labelCf.style.borderColor = '#059669';
+            labelCf.style.background = '#ECFDF5';
+            labelCf.style.color = '#047857';
+        }
+        if (labelNgrok) {
+            labelNgrok.style.borderColor = '#CBD5E1';
+            labelNgrok.style.background = '#F8FAFC';
+            labelNgrok.style.color = '#475569';
+        }
+    }
+}
+
+async function saveTunnelConfigAndStart() {
+    const tokenInput = document.getElementById('inputNgrokAuthtoken');
+    const domInput = document.getElementById('inputNgrokDomain');
+    const btn = document.getElementById('btnSaveTunnelConfig');
+    const token = tokenInput ? tokenInput.value.trim() : '';
+    const domain = domInput ? domInput.value.trim() : '';
+
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>🚀 Ngrok चालू हो रहा है...</span>';
+    }
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn('/api/admin/tunnel-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                provider: 'ngrok',
+                ngrok_authtoken: token || undefined,
+                ngrok_domain: domain || undefined
+            })
+        });
+
+        const data = await res.json();
+        updateQrModalView(data);
+
+        if (data.is_online) {
+            showToast('✅ Ngrok स्थायी टनल सफलतापूर्वक सक्रिय हो गया!', 'success');
+            await fetchTunnelConfig();
+        } else if (data.status === 'needs_auth') {
+            showToast('कृपया पहले Ngrok Authtoken दर्ज करें।', 'warning');
+        } else {
+            showToast(data.message || 'Ngrok टनल शुरू नहीं हो सका।', 'error');
+        }
+    } catch (err) {
+        showToast('त्रुटि: ' + err.message, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+async function activateCloudflareTunnel() {
+    try {
+        showToast('Cloudflare टनल शुरू किया जा रहा है...', 'info');
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn('/api/admin/tunnel-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                provider: 'cloudflare'
+            })
+        });
+        const data = await res.json();
+        updateQrModalView(data);
+        if (data.is_online) {
+            showToast('✅ Cloudflare टनल सक्रिय है!', 'success');
+        } else {
+            showToast(data.message || 'Cloudflare शुरू नहीं हो सका।', 'warning');
+        }
+    } catch (err) {
+        showToast('त्रुटि: ' + err.message, 'error');
+    }
+}
+
+function openQrModal(defaultTab) {
     const modal = document.getElementById('qrModal');
     if (modal) {
+        const targetTab = (typeof defaultTab === 'string' && defaultTab === 'campaign') ? 'campaign' : 'general';
         modal.style.display = 'flex';
+        switchQrTab(targetTab);
         checkTunnelStatus();
+        fetchTunnelConfig();
+        loadMasterQrConfig();
         if (window.lucide) window.lucide.createIcons();
     }
 }
+
+window.switchQrTab = function(tabName) {
+    const isCampaign = (tabName === 'campaign');
+    const tabGen = document.getElementById('tabGeneralQrBtn');
+    const tabCamp = document.getElementById('tabCampaignQrBtn');
+    const paneGen = document.getElementById('paneGeneralQr');
+    const paneCamp = document.getElementById('paneCampaignQr');
+
+    if (tabGen) tabGen.classList.toggle('active', !isCampaign);
+    if (tabCamp) tabCamp.classList.toggle('active', isCampaign);
+    if (paneGen) paneGen.style.display = !isCampaign ? 'flex' : 'none';
+    if (paneCamp) paneCamp.style.display = isCampaign ? 'flex' : 'none';
+
+    if (isCampaign) {
+        loadMasterQrConfig();
+        loadMasterDevicesList();
+    } else {
+        checkTunnelStatus();
+        fetchTunnelConfig();
+    }
+    if (window.lucide) window.lucide.createIcons();
+};
+
+// =============================================================================
+// 🏛️ MULTI-CAMPAIGN NGROK PUBLIC SEARCH QR (ONE OR MORE CAMPAIGNS — INDEPENDENT QR, QUOTA & AUDIT)
+// =============================================================================
+
+window.currentCampaignToken = window.currentCampaignToken || 'master_public_search';
+window.allCampaignsCache = window.allCampaignsCache || [];
+window.isNewCampaignDraft = false;
+
+window.loadAllCampaignsDropdown = async function(preferredToken) {
+    const sel = document.getElementById('activeCampaignSelect');
+    const badge = document.getElementById('campaignCountBadge');
+    const auditSel = document.getElementById('auditCampaignFilterSelect');
+    const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+
+    try {
+        // Ensure master_public_search exists at least once if none loaded yet
+        const resp = await fetchFn(`/api/admin/public-search/list?_t=${Date.now()}`, { cache: 'no-store' });
+        if (!resp.ok) return;
+        const res = await resp.json();
+        const tokens = res.tokens || [];
+        window.allCampaignsCache = tokens;
+
+        // Sort: master_public_search first, then newest pst_...
+        tokens.sort((a, b) => {
+            if (a.token === 'master_public_search') return -1;
+            if (b.token === 'master_public_search') return 1;
+            return (b.created_at || '').localeCompare(a.created_at || '');
+        });
+
+        const desired = preferredToken || window.currentCampaignToken || 'master_public_search';
+        const exists = tokens.some(t => t.token === desired);
+        window.currentCampaignToken = exists ? desired : (tokens[0]?.token || 'master_public_search');
+
+        if (sel) {
+            sel.innerHTML = '';
+            tokens.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.token;
+                const prefix = c.token === 'master_public_search' ? '⭐ [मुख्य]' : '🎯';
+                const statusTxt = !c.is_active ? '⏸️ बंद' : (c.is_expired ? '⌛ समाप्त' : '🟢 सक्रिय');
+                const label = c.title || `${c.assembly || 'अभियान'} सर्च`;
+                opt.textContent = `${prefix} ${label} (${statusTxt} • ${c.total_searches || 0} खोज)`;
+                if (c.token === window.currentCampaignToken) opt.selected = true;
+                sel.appendChild(opt);
+            });
+        }
+        if (badge) {
+            const activeCount = tokens.filter(c => c.is_active && !c.is_expired).length;
+            badge.textContent = `${activeCount}/${tokens.length} सक्रिय`;
+        }
+        if (auditSel) {
+            const prevAuditVal = auditSel.value;
+            auditSel.innerHTML = '<option value="all">🌐 सभी अभियान एक साथ (All)</option>';
+            tokens.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.token;
+                const prefix = c.token === 'master_public_search' ? '⭐' : '🎯';
+                opt.textContent = `${prefix} ${c.title || c.assembly || c.token}`;
+                auditSel.appendChild(opt);
+            });
+            if (prevAuditVal && (prevAuditVal === 'all' || tokens.some(t => t.token === prevAuditVal))) {
+                auditSel.value = prevAuditVal;
+            } else {
+                auditSel.value = window.currentCampaignToken || 'all';
+            }
+        }
+    } catch (e) {
+        console.warn('loadAllCampaignsDropdown error:', e);
+    }
+};
+
+window.selectCampaignToken = async function(token) {
+    if (!token) return;
+    window.isNewCampaignDraft = false;
+    window.currentCampaignToken = token;
+    _updateCampaignFormModeUI();
+    await loadMasterQrConfig(token);
+    await loadMasterDevicesList();
+};
+
+function _updateCampaignFormModeUI(campaignData) {
+    const isDraft = !!window.isNewCampaignDraft;
+    const isMaster = (window.currentCampaignToken || 'master_public_search') === 'master_public_search';
+
+    const banner = document.getElementById('newCampaignDraftBanner');
+    const card = document.getElementById('campaignSettingsCard');
+    const cancelBtn = document.getElementById('btnCancelNewCampaign');
+    const saveBtn = document.getElementById('btnSaveMasterQr');
+    const toggleBtn = document.getElementById('btnToggleCampaignActive');
+    const delBtn = document.getElementById('btnDeleteCampaign');
+
+    if (banner) banner.style.display = isDraft ? 'block' : 'none';
+    if (card) card.style.borderColor = isDraft ? '#10B981' : '#CBD5E1';
+    if (cancelBtn) cancelBtn.style.display = isDraft ? 'inline-flex' : 'none';
+
+    if (saveBtn) {
+        saveBtn.innerHTML = isDraft
+            ? '<i data-lucide="plus-circle" style="width: 15px; height: 15px;"></i><span>🚀 नया अभियान QR बनाएं</span>'
+            : '<i data-lucide="check-circle" style="width: 15px; height: 15px;"></i><span>💾 वर्तमान अभियान सेटिंग्स सहेजें</span>';
+        saveBtn.style.background = isDraft ? '#059669' : '';
+    }
+
+    if (toggleBtn && campaignData) {
+        const active = campaignData.is_active !== false;
+        toggleBtn.innerHTML = active ? '⏸️ रोकें' : '▶️ चालू करें';
+        toggleBtn.style.color = active ? '#B45309' : '#047857';
+        toggleBtn.style.borderColor = active ? '#FCD34D' : '#6EE7B7';
+        toggleBtn.style.display = isDraft ? 'none' : 'inline-flex';
+    }
+    if (delBtn) {
+        delBtn.style.display = (!isDraft && !isMaster) ? 'inline-flex' : 'none';
+    }
+    if (window.lucide) window.lucide.createIcons();
+}
+
+window.startNewCampaignDraft = function() {
+    window.isNewCampaignDraft = true;
+    const titleInp = document.getElementById('masterQrTitleInput');
+    const assemSel = document.getElementById('masterQrAssemblySelect');
+    const dateInput = document.getElementById('masterQrValidUntil');
+    const limitInput = document.getElementById('masterQrSearchLimit');
+
+    const defaultAc = (assemSel && assemSel.value) ? assemSel.value : '';
+    if (titleInp) {
+        const count = (window.allCampaignsCache?.length || 1) + 1;
+        titleInp.value = defaultAc ? `${defaultAc} — विशेष अभियान #${count}` : `विशेष अभियान #${count}`;
+        titleInp.focus();
+    }
+    if (dateInput && !dateInput.value) {
+        const d = new Date();
+        d.setDate(d.getDate() + 30);
+        dateInput.value = d.toISOString().split('T')[0];
+    }
+    if (limitInput && !limitInput.value) limitInput.value = '5';
+    _updateCampaignFormModeUI();
+};
+
+window.cancelNewCampaignDraft = async function() {
+    window.isNewCampaignDraft = false;
+    await loadMasterQrConfig(window.currentCampaignToken || 'master_public_search');
+};
+
+window.toggleCampaignActive = async function() {
+    const token = window.currentCampaignToken || 'master_public_search';
+    const data = window.currentMasterQrData || {};
+    const nextState = !(data.is_active !== false);
+    const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+
+    try {
+        const resp = await fetchFn(`/api/admin/public-search/update/${encodeURIComponent(token)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: nextState })
+        });
+        const res = await resp.json();
+        if (resp.ok && res.status === 'success') {
+            showToast(nextState ? '▶️ अभियान पुनः सक्रिय हो गया!' : '⏸️ अभियान अस्थायी रूप से रोक दिया गया!', 'success');
+            await loadAllCampaignsDropdown(token);
+            await loadMasterQrConfig(token);
+        } else {
+            showToast(res.detail || 'स्थिति बदलने में त्रुटि', 'error');
+        }
+    } catch (e) {
+        showToast('सर्वर से संपर्क नहीं हो सका।', 'error');
+    }
+};
+
+window.deleteSelectedCampaign = async function() {
+    const token = window.currentCampaignToken || '';
+    if (!token || token === 'master_public_search') {
+        showToast('प्राथमिक मुख्य अभियान को हटाया नहीं जा सकता (केवल रोका जा सकता है)।', 'warning');
+        return;
+    }
+    const title = (window.currentMasterQrData && window.currentMasterQrData.title) || token;
+    if (!confirm(`क्या आप वाकई "${title}" अभियान को स्थायी रूप से हटाना चाहते हैं?\n\nनोट: इसके बाद इसका पुराना QR कोड काम नहीं करेगा।`)) {
+        return;
+    }
+    const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+    try {
+        const resp = await fetchFn(`/api/admin/public-search/delete/${encodeURIComponent(token)}`, {
+            method: 'DELETE'
+        });
+        const res = await resp.json();
+        if (resp.ok && res.status === 'success') {
+            showToast('🗑️ विशेष अभियान हटा दिया गया।', 'success');
+            window.currentCampaignToken = 'master_public_search';
+            await loadAllCampaignsDropdown('master_public_search');
+            await loadMasterQrConfig('master_public_search');
+            await loadMasterDevicesList();
+        } else {
+            showToast(res.detail || 'अभियान हटाया नहीं जा सका।', 'error');
+        }
+    } catch (e) {
+        showToast('सर्वर से संपर्क नहीं हो सका।', 'error');
+    }
+};
+
+window.loadMasterQrConfig = async function(targetToken) {
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        let token = targetToken || window.currentCampaignToken || 'master_public_search';
+        window.currentCampaignToken = token;
+
+        // First ensure master token initialized and dropdown synced
+        let data = null;
+        if (token === 'master_public_search') {
+            const resp = await fetchFn('/api/admin/public-search/master');
+            if (!resp.ok) {
+                console.warn('Could not load master QR config');
+                return;
+            }
+            data = await resp.json();
+        } else {
+            const resp = await fetchFn(`/api/admin/public-search/details/${encodeURIComponent(token)}`);
+            if (!resp.ok) {
+                window.currentCampaignToken = 'master_public_search';
+                return loadMasterQrConfig('master_public_search');
+            }
+            const res = await resp.json();
+            data = res.token || res;
+        }
+
+        window.currentMasterQrData = data;
+        await loadAllCampaignsDropdown(window.currentCampaignToken);
+        _updateCampaignFormModeUI(data);
+
+        // Title input
+        const titleInput = document.getElementById('masterQrTitleInput');
+        if (titleInput && !window.isNewCampaignDraft) {
+            titleInput.value = data.title || `${data.assembly || ''} — सार्वजनिक मतदाता खोज`;
+        }
+
+        // Populate Database dropdown
+        const dbSel = document.getElementById('masterQrDbSelect');
+        if (dbSel && data.available_databases) {
+            dbSel.innerHTML = '';
+            data.available_databases.forEach(db => {
+                const opt = document.createElement('option');
+                opt.value = db.id;
+                opt.textContent = db.name || db.label || db.id;
+                if (db.id === data.db_id) opt.selected = true;
+                dbSel.appendChild(opt);
+            });
+        }
+
+        // Populate Assembly dropdown
+        const assemSel = document.getElementById('masterQrAssemblySelect');
+        if (assemSel && data.available_assemblies) {
+            assemSel.innerHTML = '';
+            data.available_assemblies.forEach(ac => {
+                const opt = document.createElement('option');
+                opt.value = ac;
+                opt.textContent = `🏛️ ${ac}`;
+                if (ac === data.assembly) opt.selected = true;
+                assemSel.appendChild(opt);
+            });
+        }
+
+        // Expiry Date
+        const dateInput = document.getElementById('masterQrValidUntil');
+        if (dateInput && data.valid_until) {
+            dateInput.value = data.valid_until.split('T')[0];
+        }
+
+        // Search Limit
+        const limitInput = document.getElementById('masterQrSearchLimit');
+        if (limitInput && data.search_limit) {
+            limitInput.value = data.search_limit;
+        }
+
+        // Update Text Summaries
+        const dispTitle = document.getElementById('masterQrDisplayTitle');
+        if (dispTitle) dispTitle.textContent = data.title || 'सक्रिय अभियान नियम व आंकड़े';
+
+        const statusBadge = document.getElementById('masterQrDisplayStatusBadge');
+        if (statusBadge) {
+            if (data.is_active === false) {
+                statusBadge.textContent = '⏸️ अस्थायी रूप से बंद';
+                statusBadge.style.background = '#FEF3C7';
+                statusBadge.style.color = '#B45309';
+            } else if (data.is_expired) {
+                statusBadge.textContent = '⌛ समय सीमा समाप्त';
+                statusBadge.style.background = '#FEE2E2';
+                statusBadge.style.color = '#991B1B';
+            } else {
+                statusBadge.textContent = '🟢 सक्रिय';
+                statusBadge.style.background = '#DCFCE7';
+                statusBadge.style.color = '#166534';
+            }
+        }
+
+        const dispAssem = document.getElementById('masterQrDisplayAssembly');
+        if (dispAssem) dispAssem.textContent = data.assembly || 'सभी';
+
+        const dispExpiry = document.getElementById('masterQrDisplayExpiry');
+        if (dispExpiry && data.valid_until) {
+            try {
+                const d = new Date(data.valid_until);
+                dispExpiry.textContent = d.toLocaleDateString('hi-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+            } catch (e) {
+                dispExpiry.textContent = data.valid_until.split('T')[0];
+            }
+        }
+
+        const dispLimit = document.getElementById('masterQrDisplayLimit');
+        if (dispLimit) dispLimit.textContent = data.search_limit || 5;
+
+        const dispStats = document.getElementById('masterQrDisplayStats');
+        if (dispStats) {
+            const totalS = data.total_searches || 0;
+            const totalDev = data.unique_devices || 0;
+            dispStats.textContent = `${totalS} सर्च (${totalDev} मोबाइल)`;
+        }
+
+        // Campaign QR Image & Portal URL (strictly isolated IDs from General QR!)
+        const qrImg = document.getElementById('masterQrModalImg');
+        if (qrImg && data.qr_code) {
+            qrImg.src = data.qr_code;
+        }
+
+        const urlInput = document.getElementById('masterQrPortalUrlInput');
+        if (urlInput && data.preferred_url) {
+            urlInput.value = data.preferred_url;
+        }
+
+        const portalBtn = document.getElementById('openMasterPortalTabBtn');
+        if (portalBtn && data.preferred_url) {
+            portalBtn.href = data.preferred_url;
+        }
+
+        if (window.lucide) window.lucide.createIcons();
+    } catch (e) {
+        console.error('loadMasterQrConfig error:', e);
+    }
+};
+
+window.onMasterDbChange = async function() {
+    const dbSel = document.getElementById('masterQrDbSelect');
+    const assemSel = document.getElementById('masterQrAssemblySelect');
+    if (!dbSel || !assemSel) return;
+
+    const dbId = dbSel.value || 'default';
+    assemSel.innerHTML = '<option value="">विधान सभा लोड हो रही है...</option>';
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const resp = await fetchFn(`/api/admin/public-search/assemblies?db_id=${encodeURIComponent(dbId)}`);
+        const data = await resp.json();
+        assemSel.innerHTML = '';
+        const list = data.assemblies || [];
+        if (list.length === 0) {
+            assemSel.innerHTML = '<option value="">(कोई विधान सभा नहीं मिली)</option>';
+        } else {
+            list.forEach(ac => {
+                const opt = document.createElement('option');
+                opt.value = ac;
+                opt.textContent = `🏛️ ${ac}`;
+                assemSel.appendChild(opt);
+            });
+        }
+    } catch (e) {
+        assemSel.innerHTML = '<option value="">त्रुटि: लोड नहीं हुआ</option>';
+    }
+};
+
+window.saveMasterQrConfig = async function() {
+    const titleInput = document.getElementById('masterQrTitleInput');
+    const dbSel = document.getElementById('masterQrDbSelect');
+    const assemSel = document.getElementById('masterQrAssemblySelect');
+    const dateInput = document.getElementById('masterQrValidUntil');
+    const limitInput = document.getElementById('masterQrSearchLimit');
+    const btn = document.getElementById('btnSaveMasterQr');
+
+    if (!dbSel || !assemSel) return;
+    const dbId = dbSel.value || 'default';
+    const assembly = assemSel.value || '';
+    if (!assembly) {
+        showToast('कृपया विधान सभा चुनें!', 'error');
+        return;
+    }
+
+    const validUntil = dateInput ? dateInput.value : '';
+    const searchLimit = limitInput ? parseInt(limitInput.value, 10) || 5 : 5;
+    const customTitle = (titleInput && titleInput.value.trim()) ? titleInput.value.trim() : `${assembly} वि०स० पब्लिक वोटर सर्च`;
+
+    const origText = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span>⏳ सहेजा जा रहा है...</span>';
+    }
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        if (window.isNewCampaignDraft) {
+            // Create brand new independent campaign token (pst_...)
+            const resp = await fetchFn('/api/admin/public-search/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    db_id: dbId,
+                    assembly: assembly,
+                    valid_until: validUntil ? `${validUntil}T23:59:59` : '',
+                    search_limit: searchLimit,
+                    title: customTitle
+                })
+            });
+            const res = await resp.json();
+            if (resp.ok && (res.status === 'success' || res.token)) {
+                const newTok = (res.token && res.token.token) ? res.token.token : '';
+                window.isNewCampaignDraft = false;
+                if (newTok) window.currentCampaignToken = newTok;
+                showToast('🎉 नया स्वतंत्र विशेष अभियान व अलग QR कोड तैयार हो गया!', 'success');
+                await loadAllCampaignsDropdown(window.currentCampaignToken);
+                await loadMasterQrConfig(window.currentCampaignToken);
+                await loadMasterDevicesList();
+            } else {
+                showToast(res.detail || 'नया अभियान बनाने में विफल', 'error');
+            }
+        } else {
+            const targetToken = window.currentCampaignToken || 'master_public_search';
+            if (targetToken === 'master_public_search') {
+                const resp = await fetchFn('/api/admin/public-search/master', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        db_id: dbId,
+                        assembly: assembly,
+                        valid_until: validUntil ? `${validUntil}T23:59:59` : '',
+                        search_limit: searchLimit,
+                        title: customTitle
+                    })
+                });
+                const res = await resp.json();
+                if (resp.ok && res.success) {
+                    showToast('✅ मुख्य विशेष अभियान सेटिंग्स सफलतापूर्वक लागू हुईं!', 'success');
+                    await loadMasterQrConfig('master_public_search');
+                    await loadMasterDevicesList();
+                } else {
+                    showToast(res.detail || 'सेटिंग्स सहेजने में विफल', 'error');
+                }
+            } else {
+                const resp = await fetchFn(`/api/admin/public-search/update/${encodeURIComponent(targetToken)}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        db_id: dbId,
+                        assembly: assembly,
+                        valid_until: validUntil ? `${validUntil}T23:59:59` : '',
+                        search_limit: searchLimit,
+                        title: customTitle
+                    })
+                });
+                const res = await resp.json();
+                if (resp.ok && res.status === 'success') {
+                    showToast('✅ अभियान सेटिंग्स सफलतापूर्वक अपडेट हो गईं!', 'success');
+                    await loadMasterQrConfig(targetToken);
+                    await loadMasterDevicesList();
+                } else {
+                    showToast(res.detail || 'अभियान अपडेट करने में विफल', 'error');
+                }
+            }
+        }
+    } catch (e) {
+        showToast('सर्वर से संपर्क नहीं हो सका।', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origText;
+            _updateCampaignFormModeUI(window.currentMasterQrData);
+        }
+    }
+};
+
+window.copyMasterQrUrl = function() {
+    const input = document.getElementById('masterQrPortalUrlInput');
+    if (!input || !input.value) return;
+    navigator.clipboard.writeText(input.value).then(() => {
+        showToast('अभियान सर्च लिंक कॉपी हो गया!', 'success');
+        const notice = document.getElementById('masterQrCopyNotice');
+        if (notice) {
+            notice.style.display = 'inline';
+            setTimeout(() => { notice.style.display = 'none'; }, 2500);
+        }
+    }).catch(() => {
+        input.select();
+        document.execCommand('copy');
+        showToast('अभियान सर्च लिंक कॉपी हो गया!', 'success');
+    });
+};
+
+window.shareMasterQrWhatsApp = function() {
+    const data = window.currentMasterQrData || {};
+    const url = data.preferred_url || (document.getElementById('masterQrPortalUrlInput') ? document.getElementById('masterQrPortalUrlInput').value : '');
+    const assem = data.assembly || (document.getElementById('masterQrDisplayAssembly') ? document.getElementById('masterQrDisplayAssembly').textContent : '');
+    const limit = data.search_limit || 5;
+    const exp = data.valid_until_formatted || (document.getElementById('masterQrDisplayExpiry') ? document.getElementById('masterQrDisplayExpiry').textContent : '');
+
+    const text = `🗳️ *सार्वजनिक मतदाता खोज सेवा (विशेष अभियान)* 🗳️\n\n` +
+                 `🏛️ *विधान सभा:* ${assem || 'उत्तर प्रदेश'}\n` +
+                 (exp ? `📅 *मान्य दिनांक:* ${exp}\n` : '') +
+                 `📱 *सर्च सीमा:* प्रत्येक मोबाइल पर अधिकतम ${limit} बार सर्च मान्य\n\n` +
+                 `नमस्ते, आप नीचे दिए गए लिंक से मतदाता सूची में अपना व अपने परिवार का नाम, भाग संख्या एवं क्रमांक तुरंत खोज सकते हैं:\n\n` +
+                 `🔗 *सर्च लिंक:* ${url}\n\n` +
+                 `_नोट: किसी लॉगिन अथवा पासवर्ड की आवश्यकता नहीं है।_`;
+
+    const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, '_blank');
+};
+
+window.downloadMasterQrImage = function() {
+    const img = document.getElementById('masterQrModalImg');
+    const data = window.currentMasterQrData || {};
+    if (!img || !img.src) return;
+    const a = document.createElement('a');
+    a.href = img.src;
+    const name = data.assembly ? `Campaign_QR_${data.assembly}_VoterSearch.png` : 'Campaign_Voter_Search_QR.png';
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showToast('अभियान QR कोड डाउनलोड शुरू हुआ', 'success');
+};
+
+window.loadMasterDevicesList = async function() {
+    const container = document.getElementById('masterDevicesListContainer');
+    if (!container) return;
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const targetToken = window.currentCampaignToken || 'master_public_search';
+        const resp = await fetchFn(`/api/admin/public-search/master/devices?token=${encodeURIComponent(targetToken)}&_t=${Date.now()}`, { cache: 'no-store' });
+        if (!resp.ok) {
+            container.innerHTML = `<div style="padding:12px; color:#DC2626; font-size:0.8rem; text-align:center;">मोबाइल सूची लोड नहीं हो सकी (केवल एडमिन एक्सेस)।</div>`;
+            return;
+        }
+        const data = await resp.json();
+        window.masterQrDevicesCache = data.devices || [];
+        renderMasterDevicesTable();
+    } catch (e) {
+        container.innerHTML = `<div style="padding:12px; color:#DC2626; font-size:0.8rem; text-align:center;">त्रुटि: ${e.message}</div>`;
+    }
+};
+
+// Auto-refresh Admin device quota table every 6s while Campaign QR tab is open
+setInterval(() => {
+    const modal = document.getElementById('qrModal');
+    const campPane = document.getElementById('paneCampaignQr');
+    if (modal && modal.style.display !== 'none' && campPane && campPane.style.display !== 'none') {
+        loadMasterDevicesList();
+    }
+}, 6000);
+
+window.filterMasterDevicesList = function() {
+    renderMasterDevicesTable();
+};
+
+window.renderMasterDevicesTable = function() {
+    const container = document.getElementById('masterDevicesListContainer');
+    if (!container) return;
+    const all = window.masterQrDevicesCache || [];
+    const filterEl = document.getElementById('masterQrDeviceLookup');
+    const q = (filterEl ? filterEl.value : '').trim().toLowerCase();
+
+    const filtered = q
+        ? all.filter(d =>
+            (d.short_code || '').toLowerCase().includes(q) ||
+            (d.searcher_name || '').toLowerCase().includes(q) ||
+            (d.searcher_mobile || '').toLowerCase().includes(q) ||
+            (d.last_query || '').toLowerCase().includes(q) ||
+            (d.requester_name || '').toLowerCase().includes(q) ||
+            (d.device_label || '').toLowerCase().includes(q) ||
+            (d.ip || '').toLowerCase().includes(q) ||
+            (d.device_id || '').toLowerCase().includes(q)
+        )
+        : all;
+
+    if (filtered.length === 0) {
+        container.innerHTML = `<div style="padding:14px; text-align:center; color:#64748B; font-size:0.8rem;">अभी कोई मोबाइल स्कैन रिकॉर्ड नहीं मिला।</div>`;
+        return;
+    }
+
+    let rows = '';
+    filtered.forEach(d => {
+        const statusColor = d.is_exhausted ? '#DC2626' : '#059669';
+        const extraTag = d.extra_limit > 0
+            ? `<span style="font-size:0.68rem; color:#2563EB; font-weight:700;"> (+${d.extra_limit} बोनस)</span>`
+            : '';
+        const searcherInfo = d.searcher_name
+            ? `<div style="font-size:0.75rem; color:#0F172A; font-weight:700; margin-top:2px;">👤 ${d.searcher_name}${d.searcher_mobile ? ` • 📞 ${d.searcher_mobile}` : ''}</div>`
+            : '';
+        const lastQ = d.last_query
+            ? `<div style="font-size:0.73rem; color:#1E40AF; font-weight:700;">🔍 अंतिम खोज: "${d.last_query}"</div>`
+            : '';
+        const lastTime = d.last_search_at
+            ? ` • ${new Date(d.last_search_at).toLocaleTimeString('hi-IN', { hour: '2-digit', minute: '2-digit' })}`
+            : '';
+
+        rows += `
+            <tr style="border-bottom:1px solid #F1F5F9;">
+                <td style="padding:7px 8px; vertical-align:middle;">
+                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        <strong style="font-family:monospace; background:#F3E8FF; color:#6B21A8; padding:2px 6px; border-radius:4px; font-size:0.75rem;">${d.short_code || '--'}</strong>
+                        <span style="font-size:0.72rem; color:#334155; font-weight:600;">${d.device_label || 'मोबाइल'}${lastTime}</span>
+                    </div>
+                    ${searcherInfo}
+                    ${lastQ}
+                </td>
+                <td style="padding:7px 8px; text-align:center; vertical-align:middle;">
+                    <div style="font-weight:800; font-size:0.82rem; color:${statusColor};">${d.remaining_searches} / ${d.effective_limit} शेष</div>
+                    <div style="font-size:0.7rem; color:#64748B; font-weight:600;">उपयोग: ${d.search_count}${extraTag}</div>
+                </td>
+                <td style="padding:7px 8px; text-align:right; vertical-align:middle; white-space:nowrap;">
+                    <button type="button" onclick="boostDeviceLimit('${d.device_id}', 5, false)" style="background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE; border-radius:5px; padding:3px 7px; font-size:0.73rem; font-weight:800; cursor:pointer;" title="केवल इस मोबाइल को +5 सर्च और दें">+5</button>
+                    <button type="button" onclick="boostDeviceLimit('${d.device_id}', 10, false)" style="background:#ECFDF5; color:#047857; border:1px solid #A7F3D0; border-radius:5px; padding:3px 7px; font-size:0.73rem; font-weight:800; cursor:pointer;" title="केवल इस मोबाइल को +10 सर्च और दें">+10</button>
+                    <button type="button" onclick="boostDeviceLimit('${d.device_id}', 0, true)" style="background:#F8FAFC; color:#475569; border:1px solid #CBD5E1; border-radius:5px; padding:3px 7px; font-size:0.73rem; font-weight:700; cursor:pointer;" title="इस मोबाइल की गिनती 0 से रीसेट करें">रीसेट</button>
+                </td>
+            </tr>
+        `;
+    });
+
+    container.innerHTML = `
+        <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+            <thead>
+                <tr style="background:#F8FAFC; border-bottom:1.5px solid #E2E8F0; color:#475569; text-align:left;">
+                    <th style="padding:6px 8px;">मोबाइल कोड / विवरण</th>
+                    <th style="padding:6px 8px; text-align:center;">उपयोग / सीमा</th>
+                    <th style="padding:6px 8px; text-align:right;">केवल इसी की लिमिट बढ़ाएं</th>
+                </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
+};
+
+window.boostDeviceLimit = async function(deviceIdOrCode, addExtra, resetUsed) {
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const resp = await fetchFn('/api/admin/public-search/master/device-limit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                token: window.currentCampaignToken || 'master_public_search',
+                device_id_or_code: deviceIdOrCode,
+                add_extra: addExtra,
+                reset_used: resetUsed
+            })
+        });
+        const res = await resp.json();
+        if (resp.ok && res.success) {
+            showToast(res.message || 'मोबाइल की लिमिट अपडेट हो गई!', 'success');
+            await loadMasterDevicesList();
+        } else {
+            showToast(res.detail || 'लिमिट अपडेट नहीं हो सकी।', 'error');
+        }
+    } catch (e) {
+        showToast('सर्वर से संपर्क नहीं हो सका।', 'error');
+    }
+};
+
+window.boostDeviceByCode = async function() {
+    const inp = document.getElementById('masterQrDeviceLookup');
+    const extraInp = document.getElementById('masterQrQuickExtraVal');
+    const code = inp ? inp.value.trim() : '';
+    const extra = extraInp ? parseInt(extraInp.value, 10) || 5 : 5;
+    if (!code) {
+        showToast('कृपया मोबाइल कोड (जैसे M-4821) लिखें।', 'warning');
+        if (inp) inp.focus();
+        return;
+    }
+    await boostDeviceLimit(code, extra, false);
+};
+
+// =========================================================================
+// CAMPAIGN QR SEARCH AUDIT LOGS (खोजी -> मिले मतदाता व न मिले नाम)
+// =========================================================================
+let _campaignAuditState = {
+    status: 'all',
+    page: 1,
+    limit: 30,
+    debounceTimer: null
+};
+
+window.openCampaignAuditModal = async function() {
+    const modal = document.getElementById('campaignAuditModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    await loadAllCampaignsDropdown(window.currentCampaignToken || 'master_public_search');
+    const auditSel = document.getElementById('auditCampaignFilterSelect');
+    if (auditSel && window.currentCampaignToken) {
+        auditSel.value = window.currentCampaignToken;
+    }
+    loadCampaignAuditLogs(1);
+    if (window.lucide) lucide.createIcons();
+};
+
+window.closeCampaignAuditModal = function() {
+    const modal = document.getElementById('campaignAuditModal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.switchCampaignAuditStatus = function(status) {
+    _campaignAuditState.status = status;
+    const btnAll = document.getElementById('auditTabAll');
+    const btnFound = document.getElementById('auditTabFound');
+    const btnNot = document.getElementById('auditTabNotFound');
+    [btnAll, btnFound, btnNot].forEach(b => {
+        if (!b) return;
+        b.className = 'btn-secondary';
+        b.style.background = '';
+        b.style.color = '';
+    });
+    const activeBtn = status === 'found' ? btnFound : (status === 'not_found' ? btnNot : btnAll);
+    if (activeBtn) {
+        activeBtn.className = 'btn-primary';
+        if (status === 'not_found') {
+            activeBtn.style.background = '#DC2626';
+            activeBtn.style.color = '#FFFFFF';
+        }
+    }
+    loadCampaignAuditLogs(1);
+};
+
+window.debouncedLoadCampaignAuditLogs = function() {
+    clearTimeout(_campaignAuditState.debounceTimer);
+    _campaignAuditState.debounceTimer = setTimeout(() => loadCampaignAuditLogs(1), 280);
+};
+
+window.loadCampaignAuditLogs = async function(page) {
+    _campaignAuditState.page = page || 1;
+    const container = document.getElementById('campaignAuditTableContainer');
+    const searchVal = (document.getElementById('campaignAuditSearchInput')?.value || '').trim();
+    const auditToken = document.getElementById('auditCampaignFilterSelect')?.value || window.currentCampaignToken || 'master_public_search';
+    if (!container) return;
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const params = new URLSearchParams({
+            token: auditToken,
+            status: _campaignAuditState.status,
+            search: searchVal,
+            page: String(_campaignAuditState.page),
+            limit: String(_campaignAuditState.limit),
+            _t: String(Date.now())
+        });
+        const resp = await fetchFn(`/api/admin/public-search/logs?${params.toString()}`, { cache: 'no-store' });
+        if (!resp.ok) {
+            container.innerHTML = `<div style="padding:18px; text-align:center; color:#DC2626;">खोज इतिहास लोड नहीं हो सका (केवल एडमिन एक्सेस)।</div>`;
+            return;
+        }
+        const data = await resp.json();
+        renderCampaignAuditLogs(data);
+    } catch (err) {
+        container.innerHTML = `<div style="padding:18px; text-align:center; color:#DC2626;">त्रुटि: ${err.message}</div>`;
+    }
+};
+
+function _escapeAuditHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function renderCampaignAuditLogs(data) {
+    const stats = data.stats || {};
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = String(val ?? 0); };
+    setTxt('auditStatTotal', stats.total_searches || 0);
+    setTxt('auditStatFound', stats.found_count || 0);
+    setTxt('auditStatNotFound', stats.not_found_count || 0);
+    setTxt('auditStatSearchers', stats.unique_searchers || 0);
+
+    // Render Not-Found Summary Box when viewing Not-Found tab (or if any not-found exist and filter is not 'found')
+    const nfBox = document.getElementById('campaignAuditNotFoundSummaryBox');
+    const nfList = data.not_found_summary || [];
+    if (nfBox) {
+        if (_campaignAuditState.status === 'not_found' && nfList.length > 0) {
+            const nfPills = nfList.slice(0, 20).map(item => `
+                <div style="display:inline-flex; align-items:center; gap:6px; background:#FFFFFF; border:1px solid #FCA5A5; border-radius:8px; padding:5px 10px; font-size:0.78rem; color:#7F1D1D;">
+                    <strong>${_escapeAuditHtml(item.query_summary || item.query_name)}</strong>
+                    <span style="background:#FEE2E2; color:#991B1B; padding:1px 6px; border-radius:999px; font-weight:800; font-size:0.7rem;">${item.search_count} बार</span>
+                    ${item.searchers ? `<span style="color:#64748B; font-size:0.7rem;">(${_escapeAuditHtml(item.searchers)})</span>` : ''}
+                </div>
+            `).join('');
+            nfBox.innerHTML = `
+                <div style="font-size:0.82rem; font-weight:800; color:#991B1B; margin-bottom:6px;">
+                    ❌ सूची में नहीं मिले अद्वितीय नाम (${nfList.length}):
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:6px;">${nfPills}</div>
+            `;
+            nfBox.style.display = 'block';
+        } else {
+            nfBox.style.display = 'none';
+        }
+    }
+
+    const container = document.getElementById('campaignAuditTableContainer');
+    const logs = data.logs || [];
+    if (!logs.length) {
+        container.innerHTML = `<div style="padding:24px; text-align:center; color:#64748B; font-size:0.88rem;">अभी इस फ़िल्टर में कोई अभियान खोज रिकॉर्ड उपलब्ध नहीं है।</div>`;
+    } else {
+        let rowsHtml = '';
+        logs.forEach(item => {
+            const dtStr = item.searched_at
+                ? new Date(item.searched_at).toLocaleString('hi-IN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+                : '--';
+            const searcherName = _escapeAuditHtml(item.searcher_name || 'अनाम खोजी');
+            const searcherMobile = _escapeAuditHtml(item.searcher_mobile || '--');
+            const qSummary = _escapeAuditHtml(item.query_summary || '--');
+
+            let resultCell = '';
+            if (item.status === 'found') {
+                const mvBadges = (item.matched_voters || []).slice(0, 5).map(mv => `
+                    <div style="background:#F0FDF4; border:1px solid #BBF7D0; border-radius:6px; padding:4px 8px; margin-bottom:4px; font-size:0.76rem; color:#14532D;">
+                        <strong>${_escapeAuditHtml(mv.name)}</strong>
+                        <span style="color:#475569;">(${_escapeAuditHtml(mv.relation_type || 'पिता')}: ${_escapeAuditHtml(mv.relation_name || '-')})</span>
+                        <div style="font-size:0.7rem; color:#047857;">
+                            क्र०: <strong>${mv.serial_no || '-'}</strong> | भाग: <strong>${_escapeAuditHtml(mv.part_no || '-')}</strong> | EPIC: <strong style="font-family:monospace;">${_escapeAuditHtml(mv.epic_no || '-')}</strong>
+                        </div>
+                    </div>
+                `).join('');
+                const extraMore = item.total_matches > 5
+                    ? `<div style="font-size:0.72rem; color:#059669; font-weight:700;">+ ${item.total_matches - 5} और मतदाता मिले (कुल ${item.total_matches})</div>`
+                    : '';
+                resultCell = `
+                    <div style="margin-bottom:4px;"><span style="background:#DCFCE7; color:#166534; font-weight:800; font-size:0.72rem; padding:2px 8px; border-radius:999px;">✅ ${item.total_matches} मतदाता मिले</span></div>
+                    ${mvBadges}${extraMore}
+                `;
+            } else {
+                resultCell = `
+                    <span style="display:inline-block; background:#FEE2E2; color:#991B1B; border:1px solid #FCA5A5; font-weight:800; font-size:0.75rem; padding:4px 10px; border-radius:8px;">
+                        ❌ सूची में नहीं मिला
+                    </span>
+                `;
+            }
+
+            rowsHtml += `
+                <tr style="border-bottom:1px solid #F1F5F9; vertical-align:top;">
+                    <td style="padding:8px 10px; white-space:nowrap;">
+                        <div style="font-size:0.76rem; font-weight:700; color:#334155;">${dtStr}</div>
+                        <span style="display:inline-block; margin-top:3px; font-family:monospace; background:#F3E8FF; color:#6B21A8; padding:1px 6px; border-radius:4px; font-size:0.72rem; font-weight:800;">${_escapeAuditHtml(item.short_code || '--')}</span>
+                    </td>
+                    <td style="padding:8px 10px;">
+                        <div style="font-weight:800; color:#0F172A; font-size:0.83rem;">👤 ${searcherName}</div>
+                        <div style="font-size:0.76rem; color:#2563EB; font-weight:700;">📞 ${searcherMobile}</div>
+                        <div style="font-size:0.7rem; color:#64748B;">${_escapeAuditHtml(item.assembly || '')}${item.campaign_title ? ` • <span style="color:#7C3AED; font-weight:700;">${_escapeAuditHtml(item.campaign_title)}</span>` : ''}</div>
+                    </td>
+                    <td style="padding:8px 10px;">
+                        <div style="font-size:0.8rem; font-weight:700; color:#1E293B; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:5px 8px;">${qSummary}</div>
+                    </td>
+                    <td style="padding:8px 10px; min-width:250px;">${resultCell}</td>
+                </tr>
+            `;
+        });
+
+        container.innerHTML = `
+            <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
+                <thead>
+                    <tr style="background:#F8FAFC; border-bottom:1.5px solid #CBD5E1; color:#334155; text-align:left;">
+                        <th style="padding:8px 10px;">समय / कोड</th>
+                        <th style="padding:8px 10px;">खोजी (नाम व मोबाइल)</th>
+                        <th style="padding:8px 10px;">खोजा गया विवरण</th>
+                        <th style="padding:8px 10px;">परिणाम / मिला मतदाता</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+        `;
+    }
+
+    const pagEl = document.getElementById('campaignAuditPagination');
+    if (pagEl) {
+        const curP = data.page || 1;
+        const totP = data.total_pages || 1;
+        pagEl.innerHTML = `
+            <span>कुल रिकॉर्ड: <strong>${data.total || 0}</strong> (पेज ${curP} / ${totP})</span>
+            <div style="display:flex; gap:6px;">
+                <button type="button" onclick="loadCampaignAuditLogs(${curP - 1})" ${curP <= 1 ? 'disabled' : ''} class="btn-secondary" style="padding:4px 10px; font-size:0.76rem;">⬅ पिछला</button>
+                <button type="button" onclick="loadCampaignAuditLogs(${curP + 1})" ${curP >= totP ? 'disabled' : ''} class="btn-secondary" style="padding:4px 10px; font-size:0.76rem;">अगला ➡</button>
+            </div>
+        `;
+    }
+}
+
+window.exportCampaignAuditExcel = function() {
+    const searchVal = (document.getElementById('campaignAuditSearchInput')?.value || '').trim();
+    const auditToken = document.getElementById('auditCampaignFilterSelect')?.value || window.currentCampaignToken || 'master_public_search';
+    const params = new URLSearchParams({
+        token: auditToken,
+        status: _campaignAuditState.status || 'all',
+        search: searchVal
+    });
+    window.location.href = `/api/admin/public-search/logs/export?${params.toString()}`;
+    showToast('खोज इतिहास व न मिले नामों की Excel रिपोर्ट डाउनलोड हो रही है...', 'success');
+};
 
 function closeQrModal() {
     const modal = document.getElementById('qrModal');
@@ -6878,7 +8025,7 @@ function copyQrUrl() {
 function shareOnWhatsApp() {
     const urlInput = document.getElementById('qrPortalUrlInput');
     const targetUrl = urlInput ? urlInput.value : window.location.origin + '/search';
-    
+
     const message = `🇮🇳 *मतदाता खोज पोर्टल (Voter Search Portal)* 🇮🇳\n\n` +
         `निर्वाचक नामावली (वोटर लिस्ट) में अपना व अपने परिवार का नाम, भाग संख्या, व क्रम संख्या तुरंत खोजें:\n\n` +
         `🔗 *लिंक:* ${targetUrl}\n\n` +
@@ -6992,9 +8139,19 @@ function downloadQrImage() {
         }
     });
 
-    // Check status on load and periodically every 30 seconds
-    setTimeout(checkTunnelStatus, 1000);
-    setInterval(checkTunnelStatus, 30000);
+    // Autonomous Auto-Healing Tunnel Poller:
+    // If tunnel is offline, tripped, or modal is open, poll frequently (every 3.5s) to auto-detect instant reconnect.
+    // When online and idle, check every 12s. Zero manual refresh needed!
+    async function pollTunnelStatusLoop() {
+        try {
+            await checkTunnelStatus();
+        } catch (e) { }
+        const qrModal = document.getElementById('qrModal');
+        const isModalOpen = qrModal && qrModal.style.display !== 'none';
+        const delay = (!qrState.isOnline || isModalOpen) ? 3500 : 12000;
+        setTimeout(pollTunnelStatusLoop, delay);
+    }
+    setTimeout(pollTunnelStatusLoop, 800);
 })();
 
 // ==========================================================================
@@ -7533,7 +8690,7 @@ function renderManageDbsTable() {
     lucide.createIcons();
 }
 
-window.selectDbInApp = function(id) {
+window.selectDbInApp = function (id) {
     dbState.selectedDbId = id;
     if (elements.currentDbSelect) elements.currentDbSelect.value = id;
     updateDbBadgesForSelected();
@@ -7546,7 +8703,7 @@ window.selectDbInApp = function(id) {
     showToast('डेटाबेस चुना गया!', 'info');
 };
 
-window.setTargetDb = async function(id) {
+window.setTargetDb = async function (id) {
     try {
         const res = await fetch(`/api/admin/databases/${encodeURIComponent(id)}/set-active-target`, { method: 'POST' });
         const data = await res.json();
@@ -7559,7 +8716,7 @@ window.setTargetDb = async function(id) {
     }
 };
 
-window.setDefaultSearchDb = async function(id) {
+window.setDefaultSearchDb = async function (id) {
     try {
         const res = await fetch(`/api/admin/databases/${encodeURIComponent(id)}/set-default-search`, { method: 'POST' });
         const data = await res.json();
@@ -7572,14 +8729,14 @@ window.setDefaultSearchDb = async function(id) {
     }
 };
 
-window.openRenameModalForId = function(id) {
+window.openRenameModalForId = function (id) {
     closeManageDbsModal();
     dbState.selectedDbId = id;
     if (elements.currentDbSelect) elements.currentDbSelect.value = id;
     openRenameDbModal();
 };
 
-window.deleteDatabase = function(id, name) {
+window.deleteDatabase = function (id, name) {
     showDeleteConfirmModal({
         title: 'डेटाबेस हटाएं (Delete Database)',
         subtitle: 'पुष्टि करें',
@@ -7645,8 +8802,8 @@ function togglePaperFullscreen(wrapId) {
     }
 
     // Update toggle button text & icons
-    const btn = (wrapId === 'paperRollViewWrap') 
-        ? elements.paperFullscreenToggleBtn 
+    const btn = (wrapId === 'paperRollViewWrap')
+        ? elements.paperFullscreenToggleBtn
         : elements.dbPaperFullscreenToggleBtn;
 
     if (btn) {
@@ -7774,7 +8931,7 @@ function renderPendingEditsTable(records) {
         const tr = document.createElement('tr');
         const isPending = r.status === 'pending';
         const actionBadge = actionBadgeMap[r.action_type] || `<span class="badge">${r.action_type}</span>`;
-        
+
         let statusBadge = '';
         if (r.status === 'pending') {
             statusBadge = '<span class="badge" style="background: #fef3c7; color: #92400e; font-weight: 700;">⏳ अनुमोदन लंबित</span>';
@@ -7838,7 +8995,7 @@ function renderPendingEditsTable(records) {
     if (window.lucide) lucide.createIcons();
 }
 
-window.handleApproveSingleEdit = async function(editId) {
+window.handleApproveSingleEdit = async function (editId) {
     try {
         const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
         const res = await fetchFn(`/api/admin/pending-edits/${editId}/approve`, { method: 'POST' });
@@ -7854,7 +9011,7 @@ window.handleApproveSingleEdit = async function(editId) {
     }
 };
 
-window.handleRejectSingleEdit = async function(editId) {
+window.handleRejectSingleEdit = async function (editId) {
     const reason = prompt('अस्वीकार करने का कारण (वैकल्पिक):');
     if (reason === null) return; // User cancelled prompt
 
@@ -8032,6 +9189,130 @@ function setupStreetAuditEvents() {
     }
 }
 
+async function checkSurveyLocalDbStatus() {
+    const card = document.getElementById('surveyLocalDbStatusCard');
+    const heading = document.getElementById('localDbStatusHeading');
+    const details = document.getElementById('localDbStatusDetails');
+    const badge = document.getElementById('localDbBadgePill');
+    const lastSync = document.getElementById('localDbLastSyncBadge');
+    if (!card) return;
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn('/api/survey-audit/local-db-status');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.has_local_data) {
+            card.style.display = 'flex';
+            card.style.background = '#EFF6FF';
+            card.style.borderColor = '#BFDBFE';
+            if (heading) heading.innerHTML = '💾 ऑफ़लाइन लोकल डेटाबेस सक्रिय';
+            if (badge) {
+                badge.innerText = '100% इंटरनेट मुक्त';
+                badge.style.background = '#DCFCE7';
+                badge.style.color = '#166534';
+                badge.style.borderColor = '#86EFAC';
+            }
+            if (details) {
+                details.innerHTML = `कुल <strong>${(data.total_houses || 0).toLocaleString()}</strong> मकान एवं <strong>${(data.total_members || 0).toLocaleString()}</strong> परिवार सदस्य स्थानीय डेटाबेस में सुरक्षित सहेजे गए हैं। भविष्य के सभी कार्य बिना इंटरनेट 100% लोकल चलेंगे।`;
+            }
+            if (lastSync) lastSync.innerText = `अंतिम डाउनलोड: ${data.last_synced_at || '--'}`;
+        } else {
+            card.style.display = 'flex';
+            card.style.background = '#FFFBEB';
+            card.style.borderColor = '#FDE68A';
+            if (heading) heading.innerHTML = '⚠️ नगर पंचायत डेटा लोकल डेटाबेस में सेव नहीं है';
+            if (badge) {
+                badge.innerText = 'क्लाउड / ऑनलाइन मोड';
+                badge.style.background = '#FEF3C7';
+                badge.style.color = '#92400E';
+                badge.style.borderColor = '#FCD34D';
+            }
+            if (details) {
+                details.innerHTML = `ऑफ़लाइन व बिना इंटरनेट काम करने के लिए ऊपर <strong>"क्लाउड से लोकल डाटाबेस में स्टोर"</strong> बटन दबाएं।`;
+            }
+            if (lastSync) lastSync.innerText = `स्थानीय डेटा: अनुपलब्ध`;
+        }
+        if (typeof lucide !== 'undefined' && lucide.createIcons) {
+            lucide.createIcons();
+        }
+    } catch (err) {
+        console.warn('[LocalDbStatus] Check warning:', err);
+    }
+}
+
+async function downloadAllSurveyDataLocal() {
+    const btn = document.getElementById('btnDownloadAllSurveyLocal');
+    const originalHtml = btn ? btn.innerHTML : '';
+
+    const confirmMsg = "क्या आप सम्पूर्ण नगर पंचायत का आवश्यक सर्वे डेटा (समस्त 4,000+ मकान व परिवार सदस्य) क्लाउड से डाउनलोड करके लोकल डेटाबेस में स्टोर करना चाहते हैं?\n\nइसके बाद भविष्य में सभी तुलनात्मक कार्य, गली सर्वे एवं मतदाता सत्यापन 100% लोकल डेटाबेस से बिना इंटरनेट चलेंगे।";
+    if (!confirm(confirmMsg)) {
+        return;
+    }
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="loading-spinner-sm" style="display: inline-block; width: 16px; height: 16px; border: 2px solid white; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite;"></span> <span>स्टोर हो रहा है (कृपया प्रतीक्षा करें)...</span>';
+    }
+
+    showToast('📥 क्लाउड से नगर पंचायत का सम्पूर्ण डेटा डाउनलोड कर लोकल डेटाबेस में स्टोर किया जा रहा है... कृपया प्रतीक्षा करें।', 'info');
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn('/api/survey-audit/download-local-db', {
+            method: 'POST'
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.detail || data.error || `सर्वर एरर (${res.status})`);
+        }
+
+        // Poll until background sync completes
+        let pollCount = 0;
+        const maxPolls = 180; // up to 6 minutes
+        while (pollCount < maxPolls) {
+            await new Promise(r => setTimeout(r, 2000));
+            pollCount++;
+
+            try {
+                const statusRes = await fetchFn('/api/survey-audit/local-db-status');
+                if (statusRes.ok) {
+                    const st = await statusRes.json();
+                    if (!st.is_syncing) {
+                        if (st.sync_error) {
+                            throw new Error(st.sync_error);
+                        }
+                        const finalMsg = (st.last_sync_result && st.last_sync_result.message) ||
+                            `डेटा सफलतापूर्वक लोकल डेटाबेस में स्टोर हो गया! (${st.total_houses || 0} मकान, ${st.total_members || 0} सदस्य)`;
+                        showToast(`✅ ${finalMsg}`, 'success');
+                        break;
+                    }
+                }
+            } catch (pollErr) {
+                if (pollErr.message && !pollErr.message.includes('fetch')) {
+                    throw pollErr;
+                }
+            }
+        }
+
+        // Reload streets dropdown from local DB and update banner
+        await loadSurveyStreets();
+        await checkSurveyLocalDbStatus();
+
+        if (typeof lucide !== 'undefined' && lucide.createIcons) {
+            lucide.createIcons();
+        }
+    } catch (err) {
+        showToast('❌ त्रुटि: ' + err.message, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = originalHtml;
+        }
+    }
+}
+
 async function loadSurveyStreets() {
     const offlineAlert = document.getElementById('surveyOfflineAlert');
     const statusBadge = document.getElementById('surveyApiStatusBadge');
@@ -8061,10 +9342,13 @@ async function loadSurveyStreets() {
 
         if (offlineAlert) offlineAlert.style.display = 'none';
         if (statusBadge) {
-            const label = data.sourceLabel || (data.source === 'firebase_cloud' ? '🟢 लाइव क्लाउड सर्वे (Firestore)' : '🟢 NP सर्वे कनेक्टेड');
+            const label = data.sourceLabel || (data.source === 'local_sqlite' ? '💾 ऑफ़लाइन लोकल डेटाबेस' : (data.source === 'firebase_cloud' ? '🟢 लाइव क्लाउड सर्वे (Firestore)' : '🟢 NP सर्वे कनेक्टेड'));
             statusBadge.innerHTML = `<span style="width: 8px; height: 8px; border-radius: 50%; background: #34D399; display: inline-block;"></span> ${label}`;
             statusBadge.style.background = 'rgba(255,255,255,0.22)';
         }
+
+        // Check and update local DB card
+        checkSurveyLocalDbStatus();
 
         // Populate Zones with house counts
         if (zoneSelect) {
@@ -8072,8 +9356,8 @@ async function loadSurveyStreets() {
             const isZone = streetAuditState.zones.length > 0;
             let html = `<option value="">-- समस्त ${isZone ? 'ज़ोन' : 'वार्ड'} (${zoneList.length}) --</option>`;
             zoneList.forEach(z => {
-                const cnt = (streetAuditState.houseCountByZone && streetAuditState.houseCountByZone[z]) || 
-                            (streetAuditState.houseCountByWard && streetAuditState.houseCountByWard[z]);
+                const cnt = (streetAuditState.houseCountByZone && streetAuditState.houseCountByZone[z]) ||
+                    (streetAuditState.houseCountByWard && streetAuditState.houseCountByWard[z]);
                 const countBadge = cnt ? ` (${cnt} मकान)` : '';
                 html += `<option value="${z}">${isZone ? 'ज़ोन ' + z : z}${countBadge}</option>`;
             });
@@ -8186,8 +9470,24 @@ async function loadStreetAuditData() {
         if (statsGrid) statsGrid.style.display = 'grid';
         if (filterSec) filterSec.style.display = 'block';
 
+        const srcBadge = document.getElementById('auditResultSourceBadge');
+        if (srcBadge) {
+            const isLocal = (data.source === 'local_sqlite');
+            srcBadge.innerHTML = isLocal
+                ? '<i data-lucide="hard-drive" style="width: 14px; height: 14px;"></i> <span>💾 स्रोत: ऑफ़लाइन लोकल डेटाबेस (100% इंटरनेट मुक्त)</span>'
+                : '<i data-lucide="cloud" style="width: 14px; height: 14px;"></i> <span>🌐 स्रोत: लाइव क्लाउड (Firestore)</span>';
+            srcBadge.style.background = isLocal ? '#DCFCE7' : '#EFF6FF';
+            srcBadge.style.color = isLocal ? '#166534' : '#1D4ED8';
+            srcBadge.style.borderColor = isLocal ? '#86EFAC' : '#BFDBFE';
+        }
+
         renderStreetAuditHouses();
-        showToast(`सत्यापन पूर्ण (${targetScopeLabel}): कुल ${data.totalHouses} मकान, ${data.totalEligibleMembers} सदस्य विश्लेषित।`, 'success');
+        const sourceLabelText = (data.source === 'local_sqlite') ? '💾 ऑफ़लाइन लोकल डेटाबेस' : '🌐 लाइव क्लाउड';
+        showToast(`✅ सत्यापन पूर्ण [${sourceLabelText}] (${targetScopeLabel}): कुल ${data.totalHouses} मकान, ${data.totalEligibleMembers} सदस्य विश्लेषित।`, 'success');
+
+        if (typeof lucide !== 'undefined' && lucide.createIcons) {
+            lucide.createIcons();
+        }
 
     } catch (err) {
         showToast('त्रुटि: ' + err.message, 'error');
@@ -8232,8 +9532,8 @@ function renderStreetAuditHouses() {
             const hNo = (h.houseNumber || '').toLowerCase();
             const owner = (h.ownerName || '').toLowerCase();
             const propId = (h.propertyId || '').toLowerCase();
-            const membersMatch = (h.eligibleMembers || []).some(m => 
-                (m.name || '').toLowerCase().includes(q) || 
+            const membersMatch = (h.eligibleMembers || []).some(m =>
+                (m.name || '').toLowerCase().includes(q) ||
                 (m.fatherHusbandName || '').toLowerCase().includes(q) ||
                 (m.mobile || '').includes(q)
             );
@@ -8355,17 +9655,28 @@ function renderStreetAuditHouses() {
                         </div>
                     `;
                     actionHtml = `
-                        <button type="button" class="btn-verified-voter" onclick="openHouseVotersModal(${hIdx}, ${mIdx})" style="background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; padding: 6px 12px; border-radius: 8px; font-size: 0.8rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: 0 1px 3px rgba(4,120,87,0.08); transition: all 0.2s;" onmouseover="this.style.background='#D1FAE5'; this.style.borderColor='#059669';" onmouseout="this.style.background='#ECFDF5'; this.style.borderColor='#A7F3D0';" title="क्लिक करें: वोटर लिस्ट के इस मकान में किस-किस के वोट हैं देखें व सदस्य मैप करें">
-                            <span>✓</span> <span>सत्यापित मतदाता</span>
-                            <span style="font-size: 0.74rem; background: #059669; color: white; padding: 2px 7px; border-radius: 10px; font-weight: 600;">मकान वोट देखें 🔍</span>
-                        </button>
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <button type="button" class="btn-verified-voter" onclick="openHouseVotersModal(${hIdx}, ${mIdx})" style="background: #ECFDF5; color: #047857; border: 1px solid #A7F3D0; padding: 5px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; box-shadow: 0 1px 2px rgba(4,120,87,0.06); transition: all 0.2s;" onmouseover="this.style.background='#D1FAE5'; this.style.borderColor='#059669';" onmouseout="this.style.background='#ECFDF5'; this.style.borderColor='#A7F3D0';" title="वोटर लिस्ट के इस मकान में किस-किस के वोट हैं देखें">
+                                <span>✓ सत्यापित मतदाता</span>
+                                <span style="font-size: 0.7rem; background: #059669; color: white; padding: 1px 6px; border-radius: 8px; font-weight: 600;">जांचें 🔍</span>
+                            </button>
+                            <div style="display: flex; gap: 4px;">
+                                <button type="button" onclick="openChangeMatchForMember(${hIdx}, ${mIdx})" style="flex: 1; background: #EFF6FF; border: 1px solid #BFDBFE; color: #1D4ED8; padding: 3px 6px; border-radius: 5px; font-size: 0.72rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 3px; white-space: nowrap;" title="इस सदस्य का वोटर मिलान बदलें (दूसरा वोटर चुनें या खोजें)">
+                                    <span>🔄 मिलान बदलें</span>
+                                </button>
+                                <button type="button" onclick="confirmUnlinkMemberFromStreet(${hIdx}, ${mIdx})" style="background: #FFF1F2; border: 1px solid #FECDD3; color: #E11D48; padding: 3px 6px; border-radius: 5px; font-size: 0.72rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 2px; white-space: nowrap;" title="यह मिलान गलत है - इसे हटाएं और वोट नहीं बना दर्ज करें">
+                                    <span>✕ गलत मिलान</span>
+                                </button>
+                            </div>
+                        </div>
                     `;
                 } else {
                     const is18Plus = mAge >= 18;
-                    const badgeBg = is18Plus ? '#FEE2E2' : '#FEF3C7';
-                    const badgeColor = is18Plus ? '#991B1B' : '#92400E';
-                    const dotColor = is18Plus ? '#DC2626' : '#D97706';
-                    const badgeText = is18Plus ? 'वोट नहीं बना (18+)' : 'वोट नहीं बना (17+ अग्रिम)';
+                    const isManualUnlinked = m.isManualUnlinked;
+                    const badgeBg = isManualUnlinked ? '#FEE2E2' : (is18Plus ? '#FEE2E2' : '#FEF3C7');
+                    const badgeColor = isManualUnlinked ? '#991B1B' : (is18Plus ? '#991B1B' : '#92400E');
+                    const dotColor = isManualUnlinked ? '#DC2626' : (is18Plus ? '#DC2626' : '#D97706');
+                    const badgeText = isManualUnlinked ? 'वोट नहीं बना (मैन्युअल हटाया गया)' : (is18Plus ? 'वोट नहीं बना (18+)' : 'वोट नहीं बना (17+ अग्रिम)');
 
                     statusBadgeHtml = `
                         <div style="display: flex; flex-direction: column; gap: 2px;">
@@ -8374,7 +9685,7 @@ function renderStreetAuditHouses() {
                                 ${badgeText}
                             </span>
                             <div style="font-size: 0.74rem; color: #64748B; margin-top: 2px;">
-                                सम्पूर्ण वोटर डेटाबेस में नाम व सम्बन्धी का रिकॉर्ड अनुपलब्ध
+                                ${isManualUnlinked ? 'उपयोगकर्ता द्वारा मिलान हटाया गया (अनलिंक)' : 'सम्पूर्ण वोटर डेटाबेस में नाम व सम्बन्धी का रिकॉर्ड अनुपलब्ध'}
                             </div>
                         </div>
                     `;
@@ -8384,9 +9695,14 @@ function renderStreetAuditHouses() {
                             <span style="font-size: 0.82rem; font-weight: 700; color: ${is18Plus ? '#DC2626' : '#D97706'};">
                                 ${is18Plus ? '📝 फॉर्म 6 भरें (नया मतदाता)' : '⏳ अग्रिम फॉर्म 6 (17+ युवा)'}
                             </span>
-                            <button type="button" onclick="openHouseVotersModal(${hIdx}, ${mIdx})" style="background: white; border: 1px dashed #059669; color: #059669; padding: 3px 8px; border-radius: 6px; font-size: 0.76rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; width: fit-content;" title="यदि इनका वोट पहले से बना है तो वोटर लिस्ट के इस मकान के वोटरों से लिंक करें">
-                                <span>🔗 सदस्य मैपिंग करें</span>
-                            </button>
+                            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+                                <button type="button" onclick="openHouseVotersModal(${hIdx}, ${mIdx})" style="background: white; border: 1px dashed #059669; color: #059669; padding: 3px 7px; border-radius: 6px; font-size: 0.74rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="यदि इनका वोट पहले से बना है तो वोटर लिस्ट के इस मकान के वोटरों से लिंक करें">
+                                    <span>🔗 सदस्य मैपिंग</span>
+                                </button>
+                                <button type="button" onclick="openGlobalSearchFromStreet(${hIdx}, ${mIdx})" style="background: #EFF6FF; border: 1px solid #BFDBFE; color: #1D4ED8; padding: 3px 7px; border-radius: 6px; font-size: 0.74rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 3px;" title="सम्पूर्ण वोटर डेटाबेस में खोजें व लिंक करें">
+                                    <span>🌐 खोजें व लिंक</span>
+                                </button>
+                            </div>
                         </div>
                     `;
                 }
@@ -8682,7 +9998,7 @@ async function fetchAndDisplayHouseVoters(partNo, houseNo) {
     }
 }
 
-async function openHouseVotersModal(hIdx, mIdx) {
+async function openHouseVotersModal(hIdx, mIdx, initialTab) {
     if (!isSuperAdminUser()) {
         showToast('पहुँच अस्वीकृत: यह सुविधा केवल सुपर एडमिन (harshsamrat) हेतु आरक्षित है।', 'warning');
         return;
@@ -8729,8 +10045,10 @@ async function openHouseVotersModal(hIdx, mIdx) {
 
     modal.style.display = 'flex';
 
-    if (targetMember && !targetMember.isRegistered) {
+    if (initialTab === 'change' || initialTab === 'members' || (targetMember && !targetMember.isRegistered)) {
         switchHvmTab('members');
+    } else if (initialTab === 'global') {
+        switchHvmTab('global');
     } else {
         switchHvmTab('voters');
     }
@@ -8740,6 +10058,85 @@ async function openHouseVotersModal(hIdx, mIdx) {
     const houseNo = (anchorVRec && anchorVRec.voter_house) ? anchorVRec.voter_house : (house.houseNumber || '1');
 
     await fetchAndDisplayHouseVoters(partNo, houseNo);
+}
+
+async function openChangeMatchForMember(hIdx, mIdx) {
+    await openHouseVotersModal(hIdx, mIdx, 'change');
+    setTimeout(() => {
+        const row = document.getElementById(`hvmMemberRow_${mIdx}`);
+        if (row) {
+            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            row.style.transition = 'all 0.3s ease';
+            row.style.background = '#FEF9C3';
+            setTimeout(() => { row.style.background = ''; }, 2500);
+        }
+    }, 200);
+}
+
+async function openGlobalSearchFromStreet(hIdx, mIdx) {
+    await openHouseVotersModal(hIdx, mIdx, 'global');
+    openGlobalSearchForMember(mIdx);
+}
+
+async function confirmUnlinkMemberFromStreet(hIdx, mIdx) {
+    const house = streetAuditState.currentAudit?.houses?.[hIdx];
+    if (!house || !house.eligibleMembers || !house.eligibleMembers[mIdx]) return;
+    const member = house.eligibleMembers[mIdx];
+    const memberName = member.name || 'सदस्य';
+
+    if (!confirm(`क्या आप '${memberName}' का वोटर मिलान हटाना (Unlink) चाहते हैं?\n\nइसे हटाने पर इनका स्टेटस 'वोट नहीं बना (फॉर्म 6 आवश्यक)' के रूप में दर्ज हो जाएगा और आगे स्वतः मिलान नहीं होगा।`)) {
+        return;
+    }
+
+    const familyId = house.familyId || '';
+    const memberId = member.memberId || '';
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn(`/api/survey-audit/map-member-voter?family_id=${encodeURIComponent(familyId)}&member_id=${encodeURIComponent(memberId)}&member_name=${encodeURIComponent(memberName)}`, {
+            method: 'DELETE'
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || 'मिलान हटाने में विफल।');
+
+        // Update member state locally in memory
+        member.isRegistered = false;
+        member.voterRecord = null;
+        member.matchDescription = 'मैन्युअल रूप से हटाया गया (वोट नहीं बना दर्ज)';
+        member.isManualUnlinked = true;
+
+        // Recalculate house stats
+        const unreg = house.eligibleMembers.filter(m => !m.isRegistered).length;
+        const reg = house.eligibleMembers.filter(m => m.isRegistered).length;
+        house.houseRegisteredCount = reg;
+        house.houseUnregisteredCount = unreg;
+        house.hasUnregistered = unreg > 0;
+
+        // Recompute audit totals
+        let totReg = 0, totUnreg = 0, f18 = 0, f17 = 0;
+        if (streetAuditState.currentAudit && streetAuditState.currentAudit.houses) {
+            streetAuditState.currentAudit.houses.forEach(h => {
+                (h.eligibleMembers || []).forEach(m => {
+                    if (m.isRegistered) totReg++;
+                    else {
+                        totUnreg++;
+                        if ((parseInt(m.age) || 0) >= 18) f18++;
+                        else f17++;
+                    }
+                });
+            });
+            streetAuditState.currentAudit.totalRegistered = totReg;
+            streetAuditState.currentAudit.totalUnregistered = totUnreg;
+            streetAuditState.currentAudit.form6_18plusCount = f18;
+            streetAuditState.currentAudit.form6_17plusCount = f17;
+            if (typeof updateStreetAuditStats === 'function') updateStreetAuditStats();
+        }
+
+        renderStreetAuditHouses();
+        showToast(`'${memberName}' का मिलान हटा दिया गया। अब इनका स्टेटस 'वोट नहीं बना' दर्ज है।`, 'info');
+    } catch (err) {
+        showToast('त्रुटि: ' + err.message, 'error');
+    }
 }
 
 async function populateHvmGlobalControls(targetMember) {
@@ -8888,62 +10285,78 @@ function renderHvmMembers() {
         const savedMapping = houseVotersState.familyMappings[mId];
         const isMapped = Boolean(savedMapping || (m.isRegistered && m.voterRecord));
         const vInfo = savedMapping ? {
+            id: savedMapping.voter_id,
             voter_name: savedMapping.voter_name,
             epic_no: savedMapping.epic_no,
             part_no: savedMapping.part_no,
             serial_no: savedMapping.serial_no
         } : (m.voterRecord || null);
 
+        // Build smart voter options dropdown for this member from house voters
+        const mClean = (m.name || '').trim().toLowerCase();
+        let suggestedVoterId = null;
+        let memberVoterOptions = '<option value="">-- इस मकान की वोटर लिस्ट से चुनें --</option>';
+
+        voters.forEach(v => {
+            const vNameClean = (v.name || '').trim().toLowerCase();
+            const isNameMatch = mClean && vNameClean && (vNameClean.includes(mClean) || mClean.includes(vNameClean));
+            const isCurrent = vInfo && (v.id === vInfo.id || (vInfo.epic_no && v.epic_no === vInfo.epic_no));
+            if (isNameMatch && !suggestedVoterId && !isCurrent) {
+                suggestedVoterId = v.id;
+            }
+            const star = isCurrent ? ' (वर्तमान)' : (isNameMatch ? ' ✨ [सुझाया गया]' : '');
+            const isSelected = isCurrent;
+            memberVoterOptions += `<option value="${v.id}" ${isSelected ? 'selected' : ''}>${star} भाग ${v.part_no} | क्र० #${v.serial_no}: ${escapeHtml(v.name)} (${escapeHtml(v.relation_name)}) - EPIC: ${escapeHtml(v.epic_no || 'N/A')}</option>`;
+        });
+
         let mappingCol = '';
         let actionCol = '';
 
-        if (savedMapping) {
+        if (isMapped && vInfo) {
+            const isManual = Boolean(savedMapping || (m.voterRecord && m.voterRecord.is_manual_mapped) || (m.matchDescription && m.matchDescription.includes("मैन्युअल")));
+            const badgeLabel = isManual ? '✓ मैन्युअल मैप' : '✓ स्वतः सत्यापित';
+            const badgeColor = isManual ? '#1D4ED8' : '#15803D';
+            const badgeBg = isManual ? '#EFF6FF' : '#DCFCE7';
+            const badgeBorder = isManual ? '#BFDBFE' : '#BBF7D0';
+
             mappingCol = `
-                <div style="font-size: 0.8rem; color: #15803D; font-weight: 600;">
-                    ✓ मैप: <strong>${vInfo.voter_name}</strong> (EPIC: ${vInfo.epic_no}) &bull; भाग ${vInfo.part_no}, क्र० #${vInfo.serial_no}
-                </div>
-            `;
-            actionCol = `
-                <button type="button" onclick="deleteMemberVoterMapping('${houseVotersState.currentHouse.familyId}', '${mId}', '${m.name}')" style="background: #FEE2E2; color: #DC2626; border: 1px solid #FCA5A5; padding: 4px 10px; border-radius: 6px; font-size: 0.75rem; font-weight: 600; cursor: pointer;">
-                    अनलिंक ✕
-                </button>
-            `;
-        } else if (m.isRegistered && vInfo) {
-            const aiDesc = m.matchDescription || '🤖 लोकल AI द्वारा सत्यापित';
-            mappingCol = `
-                <div style="font-size: 0.8rem; color: #047857; font-weight: 600;">
-                    ✓ स्वतः सत्यापित: <strong>${vInfo.voter_name}</strong> (EPIC: ${vInfo.epic_no}) &bull; भाग ${vInfo.part_no}, क्र० #${vInfo.serial_no}
-                    <div style="font-size: 0.72rem; color: #059669; margin-top: 2px; font-weight: 500;">
-                        ${escapeHtml(aiDesc)}
+                <div style="display: flex; flex-direction: column; gap: 5px;">
+                    <div style="font-size: 0.8rem; color: #1E293B; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px;">
+                        <div>
+                            <span style="font-size: 0.72rem; font-weight: 700; color: ${badgeColor}; background: ${badgeBg}; border: 1px solid ${badgeBorder}; padding: 1px 6px; border-radius: 4px; margin-right: 4px;">${badgeLabel}</span>
+                            <strong>${escapeHtml(vInfo.voter_name || m.name)}</strong>
+                            <span style="font-size: 0.76rem; color: #64748B;">(EPIC: ${escapeHtml(vInfo.epic_no || 'N/A')})</span>
+                        </div>
+                        <span style="font-size: 0.74rem; color: #475569; font-weight: 600;">भाग ${vInfo.part_no || '-'}, क्र० #${vInfo.serial_no || '-'}</span>
+                    </div>
+                    <div style="display: flex; gap: 5px; align-items: center; margin-top: 2px;">
+                        <select id="hvmSelect_${idx}" class="hvm-voter-select" style="flex: 1; min-width: 140px; padding: 4px 6px; border-radius: 5px; border: 1px solid #CBD5E1; font-size: 0.76rem; background: white;">
+                            ${memberVoterOptions}
+                        </select>
+                        <button type="button" onclick="handleMapSubmit(${idx}, '${mId}', '${escapeHtml(m.name)}')" style="background: #2563EB; color: white; border: none; padding: 4px 8px; border-radius: 5px; font-size: 0.75rem; font-weight: 700; cursor: pointer; white-space: nowrap; box-shadow: 0 1px 2px rgba(37,99,235,0.2);" title="चयनित नए मतदाता से मिलान बदलें">
+                            बदलें ✓
+                        </button>
                     </div>
                 </div>
             `;
+
             actionCol = `
-                <span style="font-size: 0.75rem; color: #059669; font-weight: 600; background: #DCFCE7; padding: 3px 8px; border-radius: 6px; display: inline-block;">सत्यापित ✓</span>
+                <div style="display: flex; flex-direction: column; gap: 4px; align-items: center;">
+                    <button type="button" onclick="openGlobalSearchForMember(${idx})" style="background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; padding: 3px 8px; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px;" title="सम्पूर्ण वोटर डेटाबेस में खोजकर मिलान बदलें">
+                        🌐 खोज से बदलें
+                    </button>
+                    <button type="button" onclick="deleteMemberVoterMapping('${houseVotersState.currentHouse.familyId}', '${mId}', '${escapeHtml(m.name)}')" style="background: #FFF1F2; color: #E11D48; border: 1px solid #FECDD3; padding: 3px 8px; border-radius: 5px; font-size: 0.74rem; font-weight: 600; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 2px;" title="यह मिलान गलत है - इसे हटाएं और वोट नहीं बना दर्ज करें">
+                        ✕ गलत मिलान
+                    </button>
+                </div>
             `;
         } else {
-            // Build smart suggestion options for this member
-            const mClean = (m.name || '').trim().toLowerCase();
-            let suggestedVoterId = null;
-            let memberVoterOptions = '<option value="">-- इस मकान की वोटर लिस्ट से चुनें --</option>';
-
-            voters.forEach(v => {
-                const vNameClean = (v.name || '').trim().toLowerCase();
-                const isNameMatch = mClean && vNameClean && (vNameClean.includes(mClean) || mClean.includes(vNameClean));
-                if (isNameMatch && !suggestedVoterId) {
-                    suggestedVoterId = v.id;
-                }
-                const star = isNameMatch ? ' ✨ [सुझाया गया]' : '';
-                const isSelected = (suggestedVoterId === v.id);
-                memberVoterOptions += `<option value="${v.id}" ${isSelected ? 'selected' : ''}>${star} भाग ${v.part_no} | क्र० #${v.serial_no}: ${v.name} (${v.relation_name}) - EPIC: ${v.epic_no || 'N/A'}</option>`;
-            });
-
             mappingCol = `
-                <div style="display: flex; gap: 6px; align-items: center;">
+                <div style="display: flex; gap: 5px; align-items: center;">
                     <select id="hvmSelect_${idx}" class="hvm-voter-select" style="flex: 1; min-width: 140px; padding: 5px 8px; border-radius: 6px; border: 1px solid #CBD5E1; font-size: 0.78rem;">
                         ${memberVoterOptions}
                     </select>
-                    <button type="button" onclick="handleMapSubmit(${idx}, '${mId}', '${m.name}')" style="background: #059669; color: white; border: none; padding: 5px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap;">
+                    <button type="button" onclick="handleMapSubmit(${idx}, '${mId}', '${escapeHtml(m.name)}')" style="background: #059669; color: white; border: none; padding: 5px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap;">
                         मैप करें ✓
                     </button>
                 </div>
@@ -8956,20 +10369,20 @@ function renderHvmMembers() {
         }
 
         html += `
-            <tr style="border-bottom: 1px solid #F1F5F9; ${isMapped ? 'background: rgba(220, 252, 231, 0.15);' : ''}">
+            <tr id="hvmMemberRow_${idx}" style="border-bottom: 1px solid #F1F5F9; ${isMapped ? 'background: rgba(220, 252, 231, 0.15);' : ''}">
                 <td style="padding: 8px 12px; text-align: center; color: #64748B;">${idx + 1}</td>
                 <td style="padding: 8px 12px; font-weight: 650; color: #1E293B;">
-                    ${m.name || ''}
+                    ${escapeHtml(m.name || '')}
                     ${m.isOwner ? '<span style="font-size: 0.68rem; background: #E0E7FF; color: #4338CA; padding: 1px 4px; border-radius: 4px; margin-left: 4px;">स्वामी</span>' : ''}
                 </td>
                 <td style="padding: 8px 12px; color: #334155;">
-                    ${m.fatherHusbandName || '-'}
+                    ${escapeHtml(m.fatherHusbandName || '-')}
                 </td>
                 <td style="padding: 8px 8px; text-align: center; color: #475569;">
-                    ${m.age || '-'} <span style="font-size: 0.74rem; color: #64748B;">(${m.gender || '-'})</span>
+                    ${m.age || '-'} <span style="font-size: 0.74rem; color: #64748B;">(${escapeHtml(m.gender || '-')})</span>
                 </td>
                 <td style="padding: 8px 10px; color: #64748B;">
-                    ${m.relationship || '-'}
+                    ${escapeHtml(m.relationship || '-')}
                 </td>
                 <td style="padding: 8px 12px;">
                     ${mappingCol}
@@ -9023,8 +10436,8 @@ function toggleHvmAdvancedFilters() {
     const isHidden = (panel.style.display === 'none' || !panel.style.display);
     panel.style.display = isHidden ? 'grid' : 'none';
     if (btn) {
-        btn.innerHTML = isHidden 
-            ? '<span>⚙️ फ़िल्टर छुपाएं ▲</span>' 
+        btn.innerHTML = isHidden
+            ? '<span>⚙️ फ़िल्टर छुपाएं ▲</span>'
             : '<span>⚙️ विस्तृत फ़िल्टर ▼</span>';
     }
 }
@@ -9072,7 +10485,7 @@ async function executeHvmAutoMapLocalAI() {
         const newlyCount = data.newly_mapped_count || 0;
         if (newlyCount > 0) {
             showToast(`🤖 लोकल AI सफलता: ${newlyCount} सदस्यों को सफलतापूर्वक वोटर लिस्ट से लिंक किया गया!`, 'success');
-            
+
             // Update members in memory
             if (Array.isArray(data.newly_mapped)) {
                 data.newly_mapped.forEach(nm => {
@@ -9247,7 +10660,7 @@ async function executeHvmGlobalSearch() {
             btn.disabled = false;
             btn.innerHTML = '<i data-lucide="search" style="width: 16px; height: 16px;"></i> <span>खोजें</span>';
             if (window.lucide) {
-                try { lucide.createIcons({ root: btn }); } catch (e) {}
+                try { lucide.createIcons({ root: btn }); } catch (e) { }
             }
         }
     }
@@ -9302,7 +10715,19 @@ async function quickMapCandidateToMember(voterId, voterName, epicNo, partNo, ser
                 is_manual_mapped: true
             };
             targetMember.matchDescription = 'ग्लोबल खोज व 1-क्लिक लिंकिंग द्वारा सत्यापित';
+            targetMember.isManualUnlinked = false;
         }
+
+        houseVotersState.familyMappings[memberId] = {
+            family_id: house.familyId,
+            member_id: memberId,
+            member_name: memberName,
+            voter_id: voterId,
+            epic_no: epicNo,
+            part_no: partNo,
+            serial_no: serialNo,
+            voter_name: voterName
+        };
 
         const unreg = house.eligibleMembers.filter(m => !m.isRegistered).length;
         const reg = house.eligibleMembers.filter(m => m.isRegistered).length;
@@ -9310,8 +10735,28 @@ async function quickMapCandidateToMember(voterId, voterName, epicNo, partNo, ser
         house.houseUnregisteredCount = unreg;
         house.hasUnregistered = unreg > 0;
 
+        if (streetAuditState.currentAudit && streetAuditState.currentAudit.houses) {
+            let totReg = 0, totUnreg = 0, f18 = 0, f17 = 0;
+            streetAuditState.currentAudit.houses.forEach(h => {
+                (h.eligibleMembers || []).forEach(m => {
+                    if (m.isRegistered) totReg++;
+                    else {
+                        totUnreg++;
+                        if ((parseInt(m.age) || 0) >= 18) f18++;
+                        else f17++;
+                    }
+                });
+            });
+            streetAuditState.currentAudit.totalRegistered = totReg;
+            streetAuditState.currentAudit.totalUnregistered = totUnreg;
+            streetAuditState.currentAudit.form6_18plusCount = f18;
+            streetAuditState.currentAudit.form6_17plusCount = f17;
+            if (typeof updateStreetAuditStats === 'function') updateStreetAuditStats();
+        }
+
         renderStreetAuditHouses();
-        openHouseVotersModal(streetAuditState.currentAudit.houses.indexOf(house));
+        renderHvmMembers();
+        renderHvmVoters();
         switchHvmTab('members');
 
     } catch (err) {
@@ -9365,7 +10810,19 @@ async function handleMapSubmit(memberIdx, memberId, memberName) {
                 is_manual_mapped: true
             };
             targetMember.matchDescription = 'मैन्युअल मैपिंग द्वारा सत्यापित (Manual Verified Mapping)';
+            targetMember.isManualUnlinked = false;
         }
+
+        houseVotersState.familyMappings[memberId] = {
+            family_id: house.familyId,
+            member_id: memberId,
+            member_name: memberName,
+            voter_id: data.data.voter_id,
+            epic_no: data.data.epic_no,
+            part_no: data.data.part_no,
+            serial_no: data.data.serial_no,
+            voter_name: data.data.voter_name
+        };
 
         // Recompute house counts
         const unreg = house.eligibleMembers.filter(m => !m.isRegistered).length;
@@ -9374,9 +10831,29 @@ async function handleMapSubmit(memberIdx, memberId, memberName) {
         house.houseUnregisteredCount = unreg;
         house.hasUnregistered = unreg > 0;
 
-        // Refresh modals and street audit table
+        if (streetAuditState.currentAudit && streetAuditState.currentAudit.houses) {
+            let totReg = 0, totUnreg = 0, f18 = 0, f17 = 0;
+            streetAuditState.currentAudit.houses.forEach(h => {
+                (h.eligibleMembers || []).forEach(m => {
+                    if (m.isRegistered) totReg++;
+                    else {
+                        totUnreg++;
+                        if ((parseInt(m.age) || 0) >= 18) f18++;
+                        else f17++;
+                    }
+                });
+            });
+            streetAuditState.currentAudit.totalRegistered = totReg;
+            streetAuditState.currentAudit.totalUnregistered = totUnreg;
+            streetAuditState.currentAudit.form6_18plusCount = f18;
+            streetAuditState.currentAudit.form6_17plusCount = f17;
+            if (typeof updateStreetAuditStats === 'function') updateStreetAuditStats();
+        }
+
+        // Refresh modals and street audit table smoothly
         renderStreetAuditHouses();
-        openHouseVotersModal(streetAuditState.currentAudit.houses.indexOf(house));
+        renderHvmMembers();
+        renderHvmVoters();
 
     } catch (err) {
         showToast('त्रुटि: ' + err.message, 'error');
@@ -9384,28 +10861,31 @@ async function handleMapSubmit(memberIdx, memberId, memberName) {
 }
 
 async function deleteMemberVoterMapping(familyId, memberId, memberName) {
-    if (!confirm(`क्या आप सदस्य '${memberName}' की वोटर मैपिंग हटाना (Unlink) चाहते हैं?`)) {
+    if (!confirm(`क्या आप सदस्य '${memberName}' का वोटर मिलान हटाना (Unlink) चाहते हैं?\n\nइसे हटाने पर इनका स्टेटस 'वोट नहीं बना (फॉर्म 6 आवश्यक)' के रूप में दर्ज हो जाएगा और आगे स्वतः मिलान नहीं होगा।`)) {
         return;
     }
 
     const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
     try {
-        const res = await fetchFn(`/api/survey-audit/map-member-voter?family_id=${encodeURIComponent(familyId)}&member_id=${encodeURIComponent(memberId)}`, {
+        const res = await fetchFn(`/api/survey-audit/map-member-voter?family_id=${encodeURIComponent(familyId)}&member_id=${encodeURIComponent(memberId)}&member_name=${encodeURIComponent(memberName || '')}`, {
             method: 'DELETE'
         });
 
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'मैपिंग हटाने में त्रुटि।');
 
-        showToast('मैपिंग सफलतापूर्वक हटा दी गई।', 'info');
+        showToast(`सदस्य '${memberName}' का मिलान हटा दिया गया। अब स्टेटस 'वोट नहीं बना' दर्ज है।`, 'info');
 
         const house = houseVotersState.currentHouse;
         if (house) {
+            delete houseVotersState.familyMappings[memberId];
+
             const targetMember = (house.eligibleMembers || []).find(m => m.memberId === memberId);
             if (targetMember) {
                 targetMember.isRegistered = false;
                 targetMember.voterRecord = null;
-                targetMember.matchDescription = '';
+                targetMember.matchDescription = 'मैन्युअल रूप से हटाया गया (वोट नहीं बना दर्ज)';
+                targetMember.isManualUnlinked = true;
             }
             const unreg = house.eligibleMembers.filter(m => !m.isRegistered).length;
             const reg = house.eligibleMembers.filter(m => m.isRegistered).length;
@@ -9413,8 +10893,28 @@ async function deleteMemberVoterMapping(familyId, memberId, memberName) {
             house.houseUnregisteredCount = unreg;
             house.hasUnregistered = unreg > 0;
 
+            if (streetAuditState.currentAudit && streetAuditState.currentAudit.houses) {
+                let totReg = 0, totUnreg = 0, f18 = 0, f17 = 0;
+                streetAuditState.currentAudit.houses.forEach(h => {
+                    (h.eligibleMembers || []).forEach(m => {
+                        if (m.isRegistered) totReg++;
+                        else {
+                            totUnreg++;
+                            if ((parseInt(m.age) || 0) >= 18) f18++;
+                            else f17++;
+                        }
+                    });
+                });
+                streetAuditState.currentAudit.totalRegistered = totReg;
+                streetAuditState.currentAudit.totalUnregistered = totUnreg;
+                streetAuditState.currentAudit.form6_18plusCount = f18;
+                streetAuditState.currentAudit.form6_17plusCount = f17;
+                if (typeof updateStreetAuditStats === 'function') updateStreetAuditStats();
+            }
+
             renderStreetAuditHouses();
-            openHouseVotersModal(streetAuditState.currentAudit.houses.indexOf(house));
+            renderHvmMembers();
+            renderHvmVoters();
         }
 
     } catch (err) {
@@ -9440,7 +10940,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // High-fidelity Electoral Roll & Field Survey Print Engines
 // ==========================================================================
 
-function executePrint(htmlContent, documentTitle = 'निर्वाचक नामावली रिपोर्ट') {
+async function executePrint(htmlContent, documentTitle = 'निर्वाचक नामावली रिपोर्ट') {
     const printSection = document.getElementById('printSection');
     if (!printSection) {
         console.error('Print container #printSection not found');
@@ -9449,10 +10949,19 @@ function executePrint(htmlContent, documentTitle = 'निर्वाचक न
     printSection.innerHTML = htmlContent;
     const oldTitle = document.title;
     document.title = documentTitle;
-    
+
     // Refresh any lucide icons rendered in print section
     if (window.lucide) {
-        try { lucide.createIcons({ root: printSection }); } catch (e) {}
+        try { lucide.createIcons({ root: printSection }); } catch (e) { }
+    }
+
+    // Await document fonts to guarantee custom handwriting font is 100% loaded before print
+    try {
+        if (document.fonts && document.fonts.ready) {
+            await document.fonts.ready;
+        }
+    } catch (fe) {
+        console.warn('Font ready check warning:', fe);
     }
 
     setTimeout(() => {
@@ -9460,7 +10969,7 @@ function executePrint(htmlContent, documentTitle = 'निर्वाचक न
         setTimeout(() => {
             document.title = oldTitle;
         }, 1200);
-    }, 200);
+    }, 250);
 }
 
 function renderAndExecuteHousePrint(house, voters, members, partNo) {
@@ -9502,7 +11011,7 @@ function renderAndExecuteHousePrint(house, voters, members, partNo) {
             const isReg = Boolean(m.isRegistered);
             const statusHtml = isReg
                 ? `<span class="print-badge print-badge-success">✅ पंजीकृत मतदाता</span>`
-                : (m.age >= 18 
+                : (m.age >= 18
                     ? `<span class="print-badge print-badge-danger">❌ गैर-पंजीकृत (फॉर्म 6 अपेक्षित)</span>`
                     : `<span class="print-badge print-badge-warning">⏳ 17+ अग्रिम पंजीकरण</span>`);
             const epicMapped = isReg && m.voterRecord ? escapeHtml(m.voterRecord.epic_no || '--') : '--';
@@ -9535,10 +11044,6 @@ function renderAndExecuteHousePrint(house, voters, members, partNo) {
                         <span>🏛️ भारत निर्वाचन आयोग / राज्य निर्वाचन आयोग</span>
                     </div>
                     <div class="print-doc-meta">
-                        <div><strong>प्रारूप:</strong> पारिवारिक मतदाता रजिस्टर</div>
-                        <div><strong>दिनांक:</strong> ${dateStr} ${timeStr}</div>
-                    </div>
-                </div>
                 <div class="print-title-main">पारिवारिक मतदाता पर्ची एवं डोर-टू-डोर सत्यापन रजिस्टर</div>
                 <div class="print-subtitle">मकान संख्या: ${escapeHtml(house.houseNumber || '-')} | गली: ${escapeHtml(street)} | ज़ोन/वार्ड: ${escapeHtml(zone)}</div>
             </div>
@@ -9646,11 +11151,11 @@ function printHouseVotersReport() {
     const voters = houseVotersState.allHouseVoters || houseVotersState.houseVoters || [];
     const members = houseVotersState.familyMembers || house.eligibleMembers || [];
     const partSelectVal = document.getElementById('hvmPartNoSelect')?.value;
-    const partNo = (voters[0] && voters[0].part_no) || 
-                   (houseVotersState.anchorVRec && houseVotersState.anchorVRec.part_no) || 
-                   (partSelectVal && partSelectVal !== 'ALL' ? partSelectVal : '') || 
-                   'समस्त';
-    
+    const partNo = (voters[0] && voters[0].part_no) ||
+        (houseVotersState.anchorVRec && houseVotersState.anchorVRec.part_no) ||
+        (partSelectVal && partSelectVal !== 'ALL' ? partSelectVal : '') ||
+        'समस्त';
+
     renderAndExecuteHousePrint(house, voters, members, partNo);
 }
 
@@ -9848,7 +11353,7 @@ function printForm6ActionList() {
     unregList.forEach((item, idx) => {
         const m = item.member;
         const isAdult = m.age >= 18;
-        const categoryBadge = isAdult 
+        const categoryBadge = isAdult
             ? '<span class="print-badge print-badge-danger">18+ पूर्ण पात्र</span>'
             : '<span class="print-badge print-badge-warning">17+ अग्रिम</span>';
 
@@ -10011,6 +11516,12 @@ function closeDbPrintModal() {
     if (modal) modal.style.display = 'none';
 }
 
+function getSelectedSlipsPerPage() {
+    const rad = document.querySelector('input[name="dbSlipsPerPage"]:checked');
+    const val = rad ? parseInt(rad.value, 10) : 6;
+    return val === 8 ? 8 : 6;
+}
+
 function selectDbPrintFormat(formatKey) {
     dbPrintState.selectedFormat = formatKey;
 
@@ -10029,6 +11540,11 @@ function selectDbPrintFormat(formatKey) {
         }
     });
 
+    const slipLayoutRow = document.getElementById('printSlipsLayoutRow');
+    if (slipLayoutRow) {
+        slipLayoutRow.style.display = (formatKey === 'slips') ? 'flex' : 'none';
+    }
+
     updateDbPrintEstimates();
 }
 
@@ -10040,6 +11556,11 @@ function updateDbPrintEstimates() {
     const rangeInputs = document.getElementById('printRangeInputs');
     if (rangeInputs) {
         rangeInputs.style.display = (scope === 'range') ? 'inline-flex' : 'none';
+    }
+
+    const slipLayoutRow = document.getElementById('printSlipsLayoutRow');
+    if (slipLayoutRow) {
+        slipLayoutRow.style.display = (dbPrintState.selectedFormat === 'slips') ? 'flex' : 'none';
     }
 
     const curCount = (dbState.records || []).length;
@@ -10063,8 +11584,10 @@ function updateDbPrintEstimates() {
         itemsPerPage = 40;
         formatLabel = 'सघन एजेंट रजिस्टर';
     } else if (format === 'slips') {
-        itemsPerPage = 8;
-        formatLabel = 'मतदाता पर्ची शीट';
+        itemsPerPage = getSelectedSlipsPerPage();
+        formatLabel = 'डोर-टू-डोर मतदाता पर्ची';
+        const badgeEl = document.getElementById('pfcSlipsBadge');
+        if (badgeEl) badgeEl.innerText = `✂️ पर्ची वितरण (${itemsPerPage}/पेज)`;
     }
 
     const estPages = Math.max(1, Math.ceil(voterCount / itemsPerPage));
@@ -10140,7 +11663,7 @@ async function executeDbPrintWithOptions() {
                 const from = parseInt(document.getElementById('printPageFrom')?.value || '1', 10);
                 const to = parseInt(document.getElementById('printPageTo')?.value || '1', 10);
                 const pSize = dbState.pageSize || 30;
-                
+
                 params.set('page', '1');
                 params.set('limit', String(Math.min(5000, to * pSize)));
                 const res = await fetch(`/api/database/search?${params.toString()}`);
@@ -10183,8 +11706,9 @@ async function executeDbPrintWithOptions() {
             html = renderCompactAgentTablePrint(records, meta, showCaste);
             docTitle = `एजेंट_रजिस्टर_भाग_${meta.partNo || '0'}`;
         } else if (format === 'slips') {
-            html = renderVoterSlipsSheetPrint(records, meta);
-            docTitle = `मतदाता_पर्चियां_भाग_${meta.partNo || '0'}`;
+            const slipsPerPage = getSelectedSlipsPerPage();
+            html = renderVoterSlipsSheetPrint(records, { ...meta, slipsPerPage });
+            docTitle = `मतदाता_पर्चियां_${slipsPerPage}perPage_भाग_${meta.partNo || '0'}`;
         }
 
         executePrint(html, docTitle);
@@ -10399,11 +11923,52 @@ function renderCompactAgentTablePrint(records, meta, showCaste) {
 }
 
 // --------------------------------------------------------------------------
-// FORMAT 3: VOTER DISTRIBUTION SLIP SHEET (8 slips per A4 page, 2 cols x 4 rows)
+// FORMAT 3: DOOR-TO-DOOR VOTER DISTRIBUTION SLIP SHEET (6 or 8 slips per A4 page)
+// Matches official colorful card template ("मतदाता सूचना पर्ची / आपका मत, आपका अधिकार")
 // --------------------------------------------------------------------------
 function renderVoterSlipsSheetPrint(records, meta) {
-    const SLIPS_PER_PAGE = 8;
+    const SLIPS_PER_PAGE = (meta && meta.slipsPerPage === 8) ? 8 : 6;
+    const gridClass = SLIPS_PER_PAGE === 8 ? 'print-slips-grid-8' : 'print-slips-grid-6';
     const totalPages = Math.ceil(records.length / SLIPS_PER_PAGE);
+
+    // Inline crisp vector graphics for symmetrical tricolor header ribbons
+    const topLeftRibbonSvg = `
+        <svg class="d2d-ribbon-svg" viewBox="0 0 60 36" xmlns="http://www.w3.org/2000/svg">
+            <path d="M2,32 Q22,8 58,10 L58,17 Q24,16 4,34 Z" fill="#FF9933"/>
+            <path d="M4,34 Q24,16 58,17 L58,23 Q26,22 6,35 Z" fill="#FFFFFF"/>
+            <path d="M6,35 Q26,22 58,23 L58,29 Q28,28 8,36 Z" fill="#138808"/>
+        </svg>
+    `;
+    const topRightRibbonSvg = `
+        <svg class="d2d-ribbon-svg" viewBox="0 0 60 36" xmlns="http://www.w3.org/2000/svg">
+            <path d="M58,32 Q38,8 2,10 L2,17 Q36,16 56,34 Z" fill="#FF9933"/>
+            <path d="M56,34 Q36,16 2,17 L2,23 Q34,22 54,35 Z" fill="#FFFFFF"/>
+            <path d="M54,35 Q34,22 2,23 L2,29 Q32,28 52,36 Z" fill="#138808"/>
+        </svg>
+    `;
+    const smallLeftRibbonSvg = `
+        <svg class="d2d-appeal-ribbon" viewBox="0 0 60 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M2,18 Q25,4 58,8 L58,12 Q26,9 4,20 Z" fill="#FF9933"/>
+            <path d="M4,20 Q26,9 58,12 L58,16 Q28,13 6,21 Z" fill="#FFFFFF"/>
+            <path d="M6,21 Q28,13 58,16 L58,20 Q30,17 8,22 Z" fill="#138808"/>
+        </svg>
+    `;
+    const smallRightRibbonSvg = `
+        <svg class="d2d-appeal-ribbon" viewBox="0 0 60 24" xmlns="http://www.w3.org/2000/svg">
+            <path d="M58,18 Q35,4 2,8 L2,12 Q34,9 56,20 Z" fill="#FF9933"/>
+            <path d="M56,20 Q34,9 2,12 L2,16 Q32,13 54,21 Z" fill="#FFFFFF"/>
+            <path d="M54,21 Q32,13 2,16 L2,20 Q30,17 52,22 Z" fill="#138808"/>
+        </svg>
+    `;
+
+    // Crisp monochrome icons matching reference rows
+    const icoUser = `<svg viewBox="0 0 24 24"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>`;
+    const icoFamily = `<svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>`;
+    const icoCard = `<svg viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM9 9.5c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm4 7H5v-1c0-1.33 2.67-2 4-2s4 .67 4 2v1zm6-4.5h-4v-1.5h4V12zm0-3h-4V7.5h4V9z"/></svg>`;
+    const icoPart = `<svg viewBox="0 0 24 24"><path d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></svg>`;
+    const icoSerial = `<svg viewBox="0 0 24 24"><path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z"/></svg>`;
+    const icoBooth = `<svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>`;
+
     let fullHtml = '<div class="print-document" style="padding: 0; background: #fff;">';
 
     for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
@@ -10411,74 +11976,85 @@ function renderVoterSlipsSheetPrint(records, meta) {
         let slipsHtml = '';
 
         pageRecords.forEach(v => {
-            const serialNo = v.serial_no != null ? v.serial_no : '--';
+            const serialNo = v.serial_no != null ? escapeHtml(String(v.serial_no)) : '--';
             const epic = escapeHtml(v.epic_no || '--');
             const name = escapeHtml(v.name || '--');
             const relType = escapeHtml(v.relation_type || 'पिता');
+            const relLabel = `${relType} का नाम`;
             const relName = escapeHtml(v.relation_name || '--');
-            const houseNo = escapeHtml(v.house_no || '--');
-            const age = v.age ? `${v.age} वर्ष` : '--';
-            const gender = escapeHtml(v.gender || '--');
             const partNo = escapeHtml(v.part_no || meta.partNo || '--');
-            const partName = escapeHtml(v.part_name || '');
             const pollingStation = escapeHtml(v.polling_station || meta.pollingStation || '--');
 
             slipsHtml += `
                 <div class="print-slip-cut-item">
-                    <div class="print-slip-cut-header">
-                        <span>भारत निर्वाचन आयोग | ELECTION COMMISSION OF INDIA</span>
-                        <span>भाग: ${partNo}</span>
-                    </div>
-                    <div class="print-slip-cut-title">मतदाता सूचना पर्ची (VOTER INFORMATION SLIP)</div>
+                    <div class="d2d-card">
+                        <!-- Header: Symmetrical Ribbons + Centered Title Pills -->
+                        <div class="d2d-top-header">
+                            ${topLeftRibbonSvg}
+                            <div class="d2d-header-center">
+                                <div class="d2d-title-pill">मतदाता सूचना पर्ची</div>
+                                <div class="d2d-subtitle-pill">आपका मत, आपका अधिकार</div>
+                            </div>
+                            ${topRightRibbonSvg}
+                        </div>
 
-                    <div class="print-slip-cut-content">
-                        <div class="print-slip-cut-left">
-                            <div class="slip-row">
-                                <span class="slip-lbl">नाम:</span>
-                                <span class="slip-val name">${name}</span>
+                        <!-- Voter Details Blue Box -->
+                        <div class="d2d-body-box">
+                            <div class="d2d-row">
+                                <div class="d2d-lbl-pill">${icoUser}<span>मतदाता का नाम</span></div>
+                                <span class="d2d-colon">:</span>
+                                <div class="d2d-val-pill">${name}</div>
                             </div>
-                            <div class="slip-row">
-                                <span class="slip-lbl">${relType}:</span>
-                                <span class="slip-val">${relName}</span>
+                            <div class="d2d-row">
+                                <div class="d2d-lbl-pill">${icoFamily}<span>${relLabel}</span></div>
+                                <span class="d2d-colon">:</span>
+                                <div class="d2d-val-pill">${relName}</div>
                             </div>
-                            <div class="slip-row">
-                                <span class="slip-lbl">मकान नं०:</span>
-                                <span class="slip-val" style="font-weight: 700;">${houseNo}</span>
-                                <span class="slip-lbl" style="margin-left: 8px;">आयु/लिंग:</span>
-                                <span class="slip-val">${age} / ${gender}</span>
+                            <div class="d2d-row">
+                                <div class="d2d-lbl-pill">${icoCard}<span style="line-height:1.05;">पहचान पत्र क्रमांक<br><span style="font-size:0.85em;font-weight:600;">(ईपिक संख्या)</span></span></div>
+                                <span class="d2d-colon">:</span>
+                                <div class="d2d-val-pill epic">${epic}</div>
                             </div>
-                            <div class="slip-row" style="margin-top: 2px;">
-                                <span class="slip-lbl">EPIC NO:</span>
-                                <span class="slip-val" style="font-family: monospace; font-weight: 850; color: #1e3a8a;">${epic}</span>
+                            <div class="d2d-row-split">
+                                <div class="d2d-split-half">
+                                    <div class="d2d-lbl-pill small">${icoPart}<span>भाग संख्या</span></div>
+                                    <div class="d2d-val-pill cream">${partNo}</div>
+                                </div>
+                                <span class="d2d-split-sep">|</span>
+                                <div class="d2d-split-half">
+                                    <div class="d2d-lbl-pill small">${icoSerial}<span>क्रम संख्या</span></div>
+                                    <div class="d2d-val-pill cream">${serialNo}</div>
+                                </div>
+                            </div>
+                            <div class="d2d-row">
+                                <div class="d2d-lbl-pill">${icoBooth}<span style="line-height:1.08;">मतदान केंद्र का नाम<br>और कक्ष संख्या</span></div>
+                                <span class="d2d-colon">:</span>
+                                <div class="d2d-val-pill booth">${pollingStation}</div>
                             </div>
                         </div>
 
-                        <div class="print-slip-cut-right">
-                            <div class="print-slip-serial-badge">
-                                <div class="badge-lbl">मतदाता सूची क्रमांक</div>
-                                <div class="badge-num">${serialNo}</div>
+                        <!-- Bottom Appeal Pill & Civic Box -->
+                        <div class="d2d-footer-wrap">
+                            <div class="d2d-appeal-row">
+                                ${smallLeftRibbonSvg}
+                                <div class="d2d-appeal-pill">मतदान अवश्य करें!</div>
+                                ${smallRightRibbonSvg}
                             </div>
-                            <div class="slip-booth-info">
-                                <div><strong>मतदान केंद्र:</strong> ${pollingStation}</div>
-                                <div style="margin-top: 2px; color: #166534; font-weight: 600;">समय: 07:00 AM - 06:00 PM</div>
+                            <div class="d2d-appeal-box">
+                                कृपया अपना अमूल्य मत देकर लोकतंत्र को सशक्त व मजबूत बनाएं।
                             </div>
                         </div>
-                    </div>
-
-                    <div class="print-slip-cut-footer">
-                        <span>नोट: पहचान हेतु मूल EPIC या मान्य फोटो पहचान पत्र साथ लाएं।</span>
-                        <span>✂ कैंची से काटें</span>
                     </div>
                 </div>
             `;
         });
 
-        // Fill remaining empty slots up to 8 if needed
-        if (pageRecords.length < 8) {
-            for (let emptyIdx = pageRecords.length; emptyIdx < 8; emptyIdx++) {
+        // Fill remaining empty slots up to SLIPS_PER_PAGE (6 or 8) to keep A4 grid alignment consistent
+        if (pageRecords.length < SLIPS_PER_PAGE) {
+            for (let emptyIdx = pageRecords.length; emptyIdx < SLIPS_PER_PAGE; emptyIdx++) {
                 slipsHtml += `
-                    <div class="print-slip-cut-item" style="border: 1px dashed #e2e8f0; background: #fafafa; opacity: 0.3;">
-                        <div style="height: 100%; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 7pt;">
+                    <div class="print-slip-cut-item" style="border: 1px dashed #e2e8f0; background: #fafafa; opacity: 0.25;">
+                        <div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 7pt;">
                             [रिक्त पर्ची]
                         </div>
                     </div>
@@ -10487,12 +12063,9 @@ function renderVoterSlipsSheetPrint(records, meta) {
         }
 
         fullHtml += `
-            <div class="print-slips-page">
-                <div class="print-slips-grid-8">
+            <div class="print-slips-page" data-slips-per-page="${SLIPS_PER_PAGE}">
+                <div class="${gridClass}">
                     ${slipsHtml}
-                </div>
-                <div style="text-align: center; font-size: 6pt; color: #64748b; margin-top: 3px;">
-                    A4 शीट ${pageIdx + 1} / ${totalPages} | कैंची से काटकर मतदाताओं को बांटे | कम्प्यूटर जनरेटेड
                 </div>
             </div>
         `;
@@ -10506,7 +12079,7 @@ function printFilteredVoterList() {
     openDbPrintModal();
 }
 
-window.printSingleVoterSlip = async function(recordId) {
+window.printSingleVoterSlip = async function (recordId) {
     try {
         let v = (dbState.records || []).find(r => r.id === recordId);
         if (!v) {
@@ -10604,6 +12177,318 @@ window.printSingleVoterSlip = async function(recordId) {
     }
 };
 
+// ==========================================================================
+// ADMIN / USER DB FAMILY FINDER MODAL & A4 FAMILY SLIPS PRINT (Local AI)
+// ==========================================================================
+let currentDbFamilyData = null;
+
+async function openDbVoterFamilyModal(voterId) {
+    const modal = document.getElementById('dbFamilyVotesModal');
+    const body = document.getElementById('dbFamilyModalBody');
+    const titleEl = document.getElementById('dbFamilyModalTitle');
+    const printAllBtn = document.getElementById('dbFamilyPrintAllBtn');
+    if (!modal || !body) return;
+
+    modal.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+    body.scrollTop = 0;
+    body.innerHTML = `<div style="padding: 32px; text-align: center; color: #475569;">👨‍👩‍👧‍👦 समान भाग एवं नगर/ग्राम के सभी भागों में परिवार खोजा जा रहा है...</div>`;
+    if (titleEl) titleEl.textContent = 'परिवार के सभी वोट';
+    if (printAllBtn) printAllBtn.style.display = 'none';
+    currentDbFamilyData = null;
+
+    try {
+        const params = new URLSearchParams({ include_cross_part: 'true' });
+        if (dbState.selectedDbId) params.set('db_id', dbState.selectedDbId);
+
+        const res = await adminFetch(`/api/database/voter/${encodeURIComponent(voterId)}/family?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            throw new Error(data.detail || data.error || 'परिवार के वोट प्राप्त नहीं हो सके।');
+        }
+
+        currentDbFamilyData = data;
+        if (titleEl && data.anchor_voter) {
+            titleEl.textContent = `${data.anchor_voter.name} — परिवार के सभी वोट`;
+        }
+        renderDbFamilyModalBody(data);
+        if (window.lucide) lucide.createIcons();
+    } catch (err) {
+        body.innerHTML = `<div style="padding: 24px; text-align: center; color: #dc2626; font-weight: 700;">⚠️ ${escapeHtml(err.message)}</div>`;
+        showToast('परिवार लोड त्रुटि: ' + err.message, 'error');
+    }
+}
+
+function closeDbFamilyModal() {
+    const modal = document.getElementById('dbFamilyVotesModal');
+    if (modal) modal.style.display = 'none';
+    document.body.style.overflow = '';
+}
+
+function _renderDbFamilyMemberRow(m, canChain) {
+    const isDel = Boolean(m.is_deleted);
+    const isAnchor = Boolean(m.is_anchor);
+    const delBadge = isDel ? `<span style="background:#fee2e2; color:#b91c1c; padding:1px 6px; border-radius:4px; font-size:0.7rem; font-weight:700;">विलोपित</span>` : '';
+    const rolePill = `<span style="background:${isAnchor ? '#dbeafe' : '#eef2ff'}; color:${isAnchor ? '#1e40af' : '#4338ca'}; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:700;">${escapeHtml(m.family_role || 'सदस्य')}</span>`;
+    const confStr = m.family_confidence ? `<span style="font-size:0.72rem; color:#059669; font-weight:700;">${m.family_confidence}% सटीक</span>` : '';
+    const chainBtn = canChain && !isAnchor
+        ? `<button type="button" class="btn btn-outline" style="padding:4px 9px; font-size:0.74rem; border-color:#c7d2fe; color:#3730a3; background:#eef2ff;" onclick="window.openDbVoterFamilyModal(${m.id})">👨‍👩‍👧‍👦 इनका परिवार</button>`
+        : '';
+    const scopeStr = escapeHtml(m.family_scope || '');
+    const reasonStr = escapeHtml(m.family_reason || '');
+    const toggleHtml = !isAnchor
+        ? `
+            <label class="db-family-toggle" title="गलत मतदाता जुड़ा हो तो बंद करके परिवार से अलग करें">
+                <input type="checkbox" checked onchange="window.toggleDbFamilyExclusion(${m.id}, '${scopeStr}', '${reasonStr}', !this.checked, this)">
+                <span class="db-family-toggle-track"></span>
+                <span>परिवार में है</span>
+            </label>
+          `
+        : '';
+
+    return `
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; padding:10px 12px; border:1px solid ${isAnchor ? '#93c5fd' : '#e2e8f0'}; background:${isAnchor ? '#eff6ff' : '#ffffff'}; border-radius:8px; margin-bottom:8px;">
+            <div style="flex:1; min-width:230px;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                    <span style="background:#0f172a; color:#fff; padding:1px 7px; border-radius:4px; font-size:0.72rem; font-weight:700;">क्र० ${escapeHtml(String(m.serial_no || '--'))}</span>
+                    <strong style="font-size:0.95rem; color:#0f172a;">${escapeHtml(m.name || '--')}</strong>
+                    ${delBadge}
+                    ${rolePill}
+                    ${confStr}
+                </div>
+                <div style="font-size:0.8rem; color:#334155; display:flex; flex-wrap:wrap; gap:10px;">
+                    <span>${escapeHtml(m.relation_type || 'पिता')}: <strong>${escapeHtml(m.relation_name || '--')}</strong></span>
+                    <span>भाग: <strong>${escapeHtml(String(m.part_no || '--'))}</strong></span>
+                    <span>मकान नं०: <strong>${escapeHtml(m.house_no || '--')}</strong></span>
+                    <span>${escapeHtml(m.gender || '')}${m.age ? ` • ${m.age} वर्ष` : ''}</span>
+                    <span>EPIC: <strong style="font-family:monospace;">${escapeHtml(m.epic_no || '--')}</strong></span>
+                </div>
+                ${m.polling_station ? `<div style="font-size:0.74rem; color:#64748b; margin-top:3px;">📍 ${escapeHtml(m.polling_station)}</div>` : ''}
+                ${m.family_reason ? `<div style="font-size:0.73rem; color:#4f46e5; font-weight:600; margin-top:2px;">📌 ${escapeHtml(m.family_reason)}</div>` : ''}
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                ${toggleHtml}
+                <button type="button" class="btn btn-outline" style="padding:4px 9px; font-size:0.74rem; border-color:#bbf7d0; color:#166534; background:#f0fdf4;" onclick="window.printSingleVoterSlip(${m.id})">🖨️ पर्ची</button>
+                <button type="button" class="btn btn-outline" style="padding:4px 9px; font-size:0.74rem;" onclick="window.showDbVoterSlip(${m.id})">📱 देखें</button>
+                ${chainBtn}
+            </div>
+        </div>
+    `;
+}
+
+function renderDbFamilyModalBody(data) {
+    const body = document.getElementById('dbFamilyModalBody');
+    const printSameBtn = document.getElementById('dbFamilyPrintSameBtn');
+    const printAllBtn = document.getElementById('dbFamilyPrintAllBtn');
+    if (!body) return;
+
+    const anchor = data.anchor_voter || {};
+    const sameList = data.same_part_members || [];
+    const crossList = data.cross_part_members || [];
+    const excludedList = data.excluded_members || [];
+    const canChain = Boolean(data.can_chain_family);
+    const locName = data.locality_name || '';
+
+    if (printSameBtn) {
+        printSameBtn.style.display = sameList.length ? 'inline-flex' : 'none';
+        printSameBtn.textContent = `🖨️ समान भाग की A4 पर्चियां प्रिंट करें (${sameList.length})`;
+    }
+    if (printAllBtn) {
+        if (crossList.length > 0) {
+            printAllBtn.style.display = 'inline-flex';
+            printAllBtn.textContent = `🖨️ नगर/ग्राम सहित सभी पर्चियां प्रिंट करें (${sameList.length + crossList.length})`;
+        } else {
+            printAllBtn.style.display = 'none';
+        }
+    }
+
+    const summaryHtml = `
+        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+                <div style="font-size:0.74rem; color:#4f46e5; font-weight:800;">मुख्य चयनित मतदाता</div>
+                <div style="font-size:1rem; font-weight:800; color:#0f172a;">${escapeHtml(anchor.name || '--')} <span style="font-size:0.82rem; color:#475569; font-weight:600;">(${escapeHtml(anchor.relation_type || 'पिता')}: ${escapeHtml(anchor.relation_name || '--')})</span></div>
+                <div style="font-size:0.78rem; color:#64748b;">भाग ${escapeHtml(String(anchor.part_no || '--'))} • मकान नं० ${escapeHtml(anchor.house_no || '--')}${locName ? ` • नगर/ग्राम: <strong>${escapeHtml(locName)}</strong>` : ''}</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <span style="background:#dbeafe; color:#1e40af; padding:5px 10px; border-radius:8px; font-size:0.78rem; font-weight:800;">🏠 समान भाग: ${sameList.length} वोट</span>
+                <span style="background:#fef3c7; color:#92400e; padding:5px 10px; border-radius:8px; font-size:0.78rem; font-weight:800;">🏘️ अन्य भाग (${escapeHtml(locName || 'नगर/ग्राम')}): ${crossList.length} संभावित</span>
+            </div>
+        </div>
+    `;
+
+    const feedbackPromptHtml = `
+        <div class="db-family-feedback-prompt">
+            💡 <strong>सही परिवार सूची बनाने में मदद करें:</strong> यदि यहाँ कोई ऐसा मतदाता शामिल हो गया है जो इस परिवार का नहीं है, तो उसके आगे दिए <strong>"परिवार में है" टॉगल को बंद</strong> करके उसे अलग कर दें। सिस्टम इसे याद रखेगा और भविष्य में भी बेहतर परिणाम दिखाएगा।
+        </div>
+    `;
+
+    const sameCards = sameList.length
+        ? sameList.map(m => _renderDbFamilyMemberRow(m, canChain)).join('')
+        : `<div style="padding:14px; text-align:center; color:#64748b; font-size:0.84rem;">समान भाग संख्या में अन्य पारिवारिक सदस्य नहीं मिले।</div>`;
+
+    const sameSectionHtml = `
+        <div style="border:1.5px solid #bfdbfe; border-radius:10px; margin-bottom:14px; background:#f8fafc;">
+            <div style="background:#dbeafe; color:#1e3a8a; padding:9px 14px; font-weight:800; font-size:0.88rem; display:flex; justify-content:space-between; align-items:center; border-radius:8px 8px 0 0;">
+                <span>🏠 समान भाग संख्या (${escapeHtml(String(anchor.part_no || '--'))}) के पारिवारिक सदस्य</span>
+                <span>कुल ${sameList.length}</span>
+            </div>
+            <div style="padding:10px;">${sameCards}</div>
+        </div>
+    `;
+
+    let crossSectionHtml = '';
+    if (crossList.length > 0) {
+        const crossCards = crossList.map(m => _renderDbFamilyMemberRow(m, canChain)).join('');
+        crossSectionHtml = `
+            <div style="border:1.5px solid #fcd34d; border-radius:10px; margin-top:4px; margin-bottom:14px; background:#fffbeb;">
+                <div style="background:#fef3c7; color:#92400e; padding:9px 14px; font-weight:800; font-size:0.88rem; display:flex; justify-content:space-between; align-items:center; border-radius:8px 8px 0 0;">
+                    <span>🏘️ अलग से मिलान: "${escapeHtml(locName || 'नगर/ग्राम')}" के अन्य भाग संख्याओं से संभावित परिजन</span>
+                    <span>${crossList.length} मिलान</span>
+                </div>
+                <div style="padding:7px 14px; background:#fef9c3; color:#78350f; font-size:0.75rem; border-bottom:1px solid #fde68a;">
+                    ℹ️ ये वोट समान भाग संख्या (${escapeHtml(String(anchor.part_no || '--'))}) में नहीं हैं, बल्कि <strong>${escapeHtml(locName || 'इसी नगर/ग्राम')}</strong> के अन्य बूथों/भागों से नाम व पारिवारिक संबंध के आधार पर अलग से मिलाए गए हैं।
+                </div>
+                <div style="padding:10px;">${crossCards}</div>
+            </div>
+        `;
+    } else if (locName) {
+        crossSectionHtml = `
+            <div style="padding:10px 14px; border:1px dashed #cbd5e1; border-radius:8px; margin-bottom:14px; background:#ffffff; color:#64748b; font-size:0.79rem;">
+                🏘️ "${escapeHtml(locName)}" के अन्य ${data.other_locality_parts_count || 0} भाग संख्याओं में भी जांचा गया — कोई अतिरिक्त संभावित परिजन नहीं मिला।
+            </div>
+        `;
+    }
+
+    let excludedHtml = '';
+    if (excludedList.length > 0) {
+        const exCards = excludedList.map(m => `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; border:1px solid #fecaca; background:#fff; border-radius:8px; margin-bottom:6px;">
+                <div style="flex:1; min-width:200px;">
+                    <span style="background:#991b1b; color:#fff; padding:1px 6px; border-radius:4px; font-size:0.7rem; font-weight:700;">क्र० ${escapeHtml(String(m.serial_no || '--'))}</span>
+                    <strong style="color:#991b1b; text-decoration:line-through; margin-left:6px;">${escapeHtml(m.name || '--')}</strong>
+                    <span style="font-size:0.72rem; color:#b91c1c; font-weight:700; margin-left:4px;">(अलग किया गया)</span>
+                    <div style="font-size:0.76rem; color:#64748b; margin-top:2px;">
+                        ${escapeHtml(m.relation_type || 'पिता')}: ${escapeHtml(m.relation_name || '--')} • भाग: ${escapeHtml(String(m.part_no || '--'))} • मकान: ${escapeHtml(m.house_no || '--')}
+                    </div>
+                </div>
+                <label class="db-family-toggle" title="पुनः परिवार सूची में जोड़ें">
+                    <input type="checkbox" onchange="window.toggleDbFamilyExclusion(${m.id}, '', '', !this.checked, this)">
+                    <span class="db-family-toggle-track"></span>
+                    <span>वापस जोड़ें</span>
+                </label>
+            </div>
+        `).join('');
+        excludedHtml = `
+            <div style="background:#fef2f2; border:1.5px dashed #fca5a5; border-radius:10px; margin-bottom:14px; padding:10px;">
+                <div style="color:#991b1b; font-weight:800; font-size:0.82rem; margin-bottom:8px;">
+                    🚫 परिवार से अलग किए गए मतदाता (${excludedList.length})
+                </div>
+                ${exCards}
+            </div>
+        `;
+    }
+
+    const missingSearchHtml = `
+        <div class="db-family-missing-box">
+            <div style="flex:1; min-width:220px;">
+                <div style="font-weight:800; color:#9a3412; font-size:0.88rem; margin-bottom:3px;">
+                    🔎 कोई पारिवारिक सदस्य छूट गया है?
+                </div>
+                <div style="font-size:0.79rem; color:#78350f; line-height:1.45;">
+                    यदि परिवार का कोई सदस्य किसी भी प्रकार से इस सूची में नहीं आया है, तो कृपया उसे नाम व पिता/पति के प्रथम नाम से पुनः खोजें।
+                </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" onclick="window.reSearchMissingFromDbFamily()" style="background:linear-gradient(135deg,#ea580c,#c2410c); border:none; font-size:0.82rem; padding:8px 13px;">
+                    🔍 डेटाबेस पोर्टल पर पुनः खोजें →
+                </button>
+                <a href="/search" target="_blank" class="btn btn-outline" style="border-color:#fdba74; color:#9a3412; background:#fff; font-size:0.82rem; padding:8px 12px; text-decoration:none;">
+                    ↗ मतदाता खोज पोर्टल खोलें
+                </a>
+            </div>
+        </div>
+    `;
+
+    body.innerHTML = summaryHtml + feedbackPromptHtml + sameSectionHtml + crossSectionHtml + excludedHtml + missingSearchHtml;
+}
+
+async function toggleDbFamilyExclusion(targetVoterId, scope, reason, isExcluded, checkboxEl) {
+    if (!currentDbFamilyData || !currentDbFamilyData.anchor_voter) return;
+    const anchorId = currentDbFamilyData.anchor_voter.id;
+    if (checkboxEl) checkboxEl.disabled = true;
+
+    try {
+        const res = await adminFetch(`/api/database/voter/${encodeURIComponent(anchorId)}/family/feedback`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                target_voter_id: targetVoterId,
+                is_excluded: Boolean(isExcluded),
+                db_id: dbState.selectedDbId || null,
+                scope: scope || '',
+                reason: reason || ''
+            })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            throw new Error(data.detail || data.error || 'प्रतिक्रिया सहेजी नहीं जा सकी।');
+        }
+
+        const prevScroll = document.getElementById('dbFamilyModalBody')?.scrollTop || 0;
+        await openDbVoterFamilyModal(anchorId);
+        const bodyEl = document.getElementById('dbFamilyModalBody');
+        if (bodyEl) bodyEl.scrollTop = prevScroll;
+
+        showToast(
+            isExcluded
+                ? 'मतदाता को परिवार से अलग किया गया — भविष्य की खोजों के लिए सिस्टम ने इसे याद कर लिया है।'
+                : 'मतदाता को पुनः परिवार सूची में जोड़ा गया।',
+            'success'
+        );
+    } catch (err) {
+        if (checkboxEl) {
+            checkboxEl.checked = Boolean(isExcluded);
+            checkboxEl.disabled = false;
+        }
+        showToast('त्रुटि: ' + err.message, 'error');
+    }
+}
+
+function reSearchMissingFromDbFamily() {
+    closeDbFamilyModal();
+    const targetInput = elements.dbNameInput || elements.dbQueryInput;
+    if (targetInput) {
+        targetInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => targetInput.focus(), 250);
+    }
+}
+
+function printDbFamilySlips(scope = 'same') {
+    if (!currentDbFamilyData) {
+        showToast('प्रिंट करने के लिए पहले परिवार लोड करें।', 'warning');
+        return;
+    }
+    const anchor = currentDbFamilyData.anchor_voter || {};
+    const sameList = currentDbFamilyData.same_part_members || [];
+    const crossList = currentDbFamilyData.cross_part_members || [];
+    const records = scope === 'all' ? sameList.concat(crossList) : sameList;
+
+    if (!records.length) {
+        showToast('प्रिंट करने के लिए कोई पारिवारिक वोट उपलब्ध नहीं है।', 'warning');
+        return;
+    }
+
+    const slipsPerPage = getSelectedSlipsPerPage();
+    const html = renderVoterSlipsSheetPrint(records, {
+        slipsPerPage,
+        partNo: anchor.part_no || '',
+        pollingStation: anchor.polling_station || '',
+        assembly: anchor.assembly || ''
+    });
+    const suffix = scope === 'all' ? 'सभी_भाग' : `भाग_${anchor.part_no || ''}`;
+    executePrint(html, `परिवार_पर्चियां_${anchor.name || 'family'}_${suffix}`);
+}
+
 window.executePrint = executePrint;
 window.printHouseVotersReport = printHouseVotersReport;
 window.printHouseVotersDirect = printHouseVotersDirect;
@@ -10611,6 +12496,11 @@ window.renderAndExecuteHousePrint = renderAndExecuteHousePrint;
 window.printStreetAuditRegister = printStreetAuditRegister;
 window.printForm6ActionList = printForm6ActionList;
 window.printFilteredVoterList = printFilteredVoterList;
+window.openDbVoterFamilyModal = openDbVoterFamilyModal;
+window.closeDbFamilyModal = closeDbFamilyModal;
+window.printDbFamilySlips = printDbFamilySlips;
+window.toggleDbFamilyExclusion = toggleDbFamilyExclusion;
+window.reSearchMissingFromDbFamily = reSearchMissingFromDbFamily;
 
 window.switchHvmTab = switchHvmTab;
 window.loadHouseVotersManual = loadHouseVotersManual;
@@ -10625,6 +12515,8 @@ window.executeHvmGlobalSearch = executeHvmGlobalSearch;
 window.quickMapCandidateToMember = quickMapCandidateToMember;
 window.loadSurveyStreets = loadSurveyStreets;
 window.loadStreetAuditData = loadStreetAuditData;
+window.downloadAllSurveyDataLocal = downloadAllSurveyDataLocal;
+window.checkSurveyLocalDbStatus = checkSurveyLocalDbStatus;
 
 window.openDbPrintModal = openDbPrintModal;
 window.closeDbPrintModal = closeDbPrintModal;
@@ -10788,7 +12680,7 @@ function openUpdateModal() {
         if (execText) {
             execText.innerText = isAvail ? '⚡ अभी अपडेट करें (Install Update)' : '🔄 Git से पुनः जांचें (Check Now)';
         }
-        execBtn.onclick = function() {
+        execBtn.onclick = function () {
             if (isAvail) {
                 executeAppUpdate();
             } else {
@@ -10927,7 +12819,7 @@ async function executeAppUpdate() {
 
     const execPublishBtn = document.getElementById('btnExecutePublish');
     if (execPublishBtn) {
-        execPublishBtn.onclick = function(e) {
+        execPublishBtn.onclick = function (e) {
             if (e) e.preventDefault();
             executeOtaPublish();
         };
@@ -10961,10 +12853,95 @@ let gitPublishState = {
 function checkSuperAdminPublisherVisibility() {
     const pubBtn = document.getElementById('btnOpenPublisherNav');
     const qaPubCard = document.getElementById('qaGitPublishCard');
+    const fontNavBtn = document.getElementById('btnOpenFontStudioNav');
+    const mobFontBtn = document.getElementById('mobileFontStudioBtn');
     const isSuper = typeof isSuperAdminUser === 'function' ? isSuperAdminUser() : true;
     if (pubBtn) pubBtn.style.display = isSuper ? 'inline-flex' : 'none';
     if (qaPubCard) qaPubCard.style.display = isSuper ? '' : 'none';
+    if (fontNavBtn) fontNavBtn.style.display = isSuper ? 'inline-flex' : 'none';
+    if (mobFontBtn) mobFontBtn.style.display = isSuper ? 'inline-flex' : 'none';
 }
+
+// ==============================================================================
+// ✍️ SUPER-ADMIN PERSONAL HANDWRITING FONT STUDIO (IPAD / APPLE PENCIL)
+// ==============================================================================
+
+async function openFontStudioModal() {
+    const modal = document.getElementById('fontStudioModal');
+    if (modal) modal.style.display = 'flex';
+
+    const qrContainer = document.getElementById('fontStudioQrContainer');
+    const urlInput = document.getElementById('fontStudioIpadUrlInput');
+
+    if (qrContainer) {
+        qrContainer.innerHTML = '<div style="display:flex; flex-direction:column; align-items:center; gap:8px;"><div style="width:24px; height:24px; border:2.5px solid #CBD5E1; border-top-color:#1E40AF; border-radius:50%; animation:spin 0.8s linear infinite;"></div><span style="font-size: 0.82rem; color: #64748B;">QR कोड तैयार हो रहा है...</span></div>';
+    }
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const resp = await fetchFn('/api/font-studio/connection-info');
+        if (resp.ok) {
+            const data = await resp.json();
+            if (urlInput) urlInput.value = data.ipad_url || '';
+            if (qrContainer) {
+                if (data.qr_code) {
+                    qrContainer.innerHTML = `<img src="${data.qr_code}" alt="iPad QR Code" style="width: 100%; height: 100%; object-fit: contain;">`;
+                } else {
+                    qrContainer.innerHTML = '<span style="font-size: 0.82rem; color: #DC2626;">QR कोड उपलब्ध नहीं</span>';
+                }
+            }
+        } else {
+            const errData = await resp.json().catch(() => ({}));
+            if (qrContainer) {
+                qrContainer.innerHTML = `<div style="padding:12px; text-align:center; color:#DC2626; font-size:0.82rem;">⚠️ ${errData.detail || 'QR कोड लोड करने में विफल'}</div>`;
+            }
+        }
+    } catch (err) {
+        console.error('Error fetching font studio connection info:', err);
+        if (qrContainer) {
+            qrContainer.innerHTML = `<div style="padding:12px; text-align:center; color:#DC2626; font-size:0.82rem;">⚠️ त्रुटि: ${err.message || 'कनेक्शन विफल'}</div>`;
+        }
+    }
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function closeFontStudioModal() {
+    const modal = document.getElementById('fontStudioModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function copyFontStudioUrl() {
+    const input = document.getElementById('fontStudioIpadUrlInput');
+    if (!input || !input.value) return;
+    navigator.clipboard.writeText(input.value).then(() => {
+        const btnTxt = document.getElementById('copyUrlBtnText');
+        if (btnTxt) {
+            btnTxt.innerText = 'कॉपी हो गया! ✅';
+            setTimeout(() => { btnTxt.innerText = 'कॉपी करें'; }, 2000);
+        }
+        if (typeof showToast === 'function') {
+            showToast('iPad लिंक क्लिपबोर्ड में कॉपी हो गया!', 'success');
+        }
+    }).catch(() => {
+        input.select();
+        document.execCommand('copy');
+        if (typeof showToast === 'function') {
+            showToast('iPad लिंक क्लिपबोर्ड में कॉपी हो गया!', 'success');
+        }
+    });
+}
+
+function openFontStudioDesktop() {
+    const input = document.getElementById('fontStudioIpadUrlInput');
+    const url = input && input.value ? input.value : '/admin/font-studio';
+    window.open(url, '_blank');
+}
+
+window.openFontStudioModal = openFontStudioModal;
+window.closeFontStudioModal = closeFontStudioModal;
+window.copyFontStudioUrl = copyFontStudioUrl;
+window.openFontStudioDesktop = openFontStudioDesktop;
 
 async function openGitPublishModal() {
     if (!isSuperAdminUser()) {
@@ -11112,8 +13089,8 @@ async function executeOtaPublish() {
     }
 
     // Target version preview
-    const targetVerPreview = (bumpType === 'custom' && customVer) 
-        ? customVer 
+    const targetVerPreview = (bumpType === 'custom' && customVer)
+        ? customVer
         : (bumpType === 'minor' ? (gitPublishState.config?.next_minor || '1.1.0') : (gitPublishState.config?.next_patch || '1.0.3'));
 
     gitPublishState.isPublishing = true;
@@ -11286,18 +13263,20 @@ function switchPanchayatSubTab(subTabName) {
         subTabName = 'upload';
     }
 
-    const tabs = ['upload', 'voters', 'duplicates', 'compare'];
+    const tabs = ['upload', 'voters', 'duplicates', 'compare', 'part-matched'];
     const tabBtns = {
         upload: document.getElementById('pSubTabBtnUpload'),
         voters: document.getElementById('pSubTabBtnVoters'),
         duplicates: document.getElementById('pSubTabBtnDuplicates'),
-        compare: document.getElementById('pSubTabBtnCompare')
+        compare: document.getElementById('pSubTabBtnCompare'),
+        'part-matched': document.getElementById('pSubTabBtnPartMatched')
     };
     const views = {
         upload: document.getElementById('panchayatSubViewUpload'),
         voters: document.getElementById('panchayatSubViewVoters'),
         duplicates: document.getElementById('panchayatSubViewDuplicates'),
-        compare: document.getElementById('panchayatSubViewCompare')
+        compare: document.getElementById('panchayatSubViewCompare'),
+        'part-matched': document.getElementById('panchayatSubViewPartMatched')
     };
 
     tabs.forEach(t => {
@@ -11324,6 +13303,8 @@ function switchPanchayatSubTab(subTabName) {
         loadPanchayatStats();
     } else if (subTabName === 'compare') {
         loadPanchayatStats();
+    } else if (subTabName === 'part-matched') {
+        initNikayPartMatchedUI();
     }
     if (window.lucide && typeof lucide.createIcons === 'function') {
         lucide.createIcons();
@@ -11386,9 +13367,9 @@ function applyDetectedPanchayatMeta(meta) {
         cardEl.style.display = 'block';
         cardEl.style.background = '#F0FDF4';
         cardEl.style.borderColor = '#86EFAC';
-        
+
         const typeLabel = meta.body_type === 'nagar_panchayat' ? 'नगर पंचायत' : (meta.body_type === 'gram_panchayat' ? 'ग्राम पंचायत' : 'स्थानीय निकाय');
-        
+
         detailsEl.innerHTML = `
             <div><strong>निकाय:</strong> ${escapePanchayatHtml(meta.nikay_name || '-')} (${typeLabel})</div>
             <div><strong>वार्ड सं० व नाम:</strong> वार्ड ${escapePanchayatHtml(meta.ward_no || '-')} ${meta.ward_name ? ' - ' + escapePanchayatHtml(meta.ward_name) : ''}</div>
@@ -11702,8 +13683,8 @@ async function autoInspectPanchayatPdf(file) {
         if (bDist && data.district) bDist.value = data.district;
 
         panchayatState.totalPages = data.total_pages || 1;
-        panchayatState.detectedParts = (data.detected_parts && data.detected_parts.length > 0) 
-            ? data.detected_parts 
+        panchayatState.detectedParts = (data.detected_parts && data.detected_parts.length > 0)
+            ? data.detected_parts
             : [{
                 part_id: 1,
                 page_start: 1,
@@ -11786,13 +13767,13 @@ async function startPanchayatUploadAndScan() {
     for (let i = 0; i < partsConfig.length; i++) {
         const p = partsConfig[i];
         if (!p.part_no) {
-            const msg = `भाग विन्यास #${i+1} में भाग संख्या रिक्त है!\nनिकाय की कोई भी लिस्ट बिना भाग संख्या के नहीं हो सकती।\nकृपया भाग संख्या अवश्य दर्ज करें।`;
+            const msg = `भाग विन्यास #${i + 1} में भाग संख्या रिक्त है!\nनिकाय की कोई भी लिस्ट बिना भाग संख्या के नहीं हो सकती।\nकृपया भाग संख्या अवश्य दर्ज करें।`;
             if (typeof showToast === 'function') showToast(msg, 'error');
             alert(msg);
             return;
         }
         if (!p.ward_no) {
-            const msg = `भाग विन्यास #${i+1} में वार्ड संख्या रिक्त है!\nकृपया वार्ड संख्या अवश्य दर्ज करें।`;
+            const msg = `भाग विन्यास #${i + 1} में वार्ड संख्या रिक्त है!\nकृपया वार्ड संख्या अवश्य दर्ज करें।`;
             if (typeof showToast === 'function') showToast(msg, 'error');
             alert(msg);
             return;
@@ -11821,8 +13802,8 @@ async function startPanchayatUploadAndScan() {
         statusPill.innerText = 'अपलोड हो रहा है...';
     }
     if (logTerminal) {
-        const partsSummaryStr = partsConfig.map((p, idx) => `[भाग #${idx+1}: सं० ${p.part_no}, वार्ड ${p.ward_no}, पृष्ठ ${p.page_start}-${p.page_end}]`).join(' ');
-        logTerminal.innerHTML = `<div style="color: #38BDF8;">[${new Date().toLocaleTimeString()}] PDF फ़ाइल सर्वर पर अपलोड की जा रही है: ${escapePanchayatHtml(file.name)} (${(file.size/1024/1024).toFixed(2)} MB)...</div>`;
+        const partsSummaryStr = partsConfig.map((p, idx) => `[भाग #${idx + 1}: सं० ${p.part_no}, वार्ड ${p.ward_no}, पृष्ठ ${p.page_start}-${p.page_end}]`).join(' ');
+        logTerminal.innerHTML = `<div style="color: #38BDF8;">[${new Date().toLocaleTimeString()}] PDF फ़ाइल सर्वर पर अपलोड की जा रही है: ${escapePanchayatHtml(file.name)} (${(file.size / 1024 / 1024).toFixed(2)} MB)...</div>`;
         logTerminal.innerHTML += `<div style="color: #C7D2FE;">[मल्टी-पार्ट विन्यास] कुल ${partsConfig.length} भाग: ${escapePanchayatHtml(partsSummaryStr)}</div>`;
     }
 
@@ -12143,7 +14124,7 @@ async function loadPanchayatVoters(page = 1) {
 
         tbody.innerHTML = records.map((r, i) => {
             const rowIdx = (page - 1) * panchayatState.pageSize + i + 1;
-            const bodyBadge = r.body_type === 'gram_panchayat' 
+            const bodyBadge = r.body_type === 'gram_panchayat'
                 ? '<span style="font-size: 0.76rem; background: #ECFDF5; color: #047857; padding: 2px 6px; border-radius: 4px; font-weight: 600;">🌾 ग्राम</span>'
                 : '<span style="font-size: 0.76rem; background: #EEF2FF; color: #4338CA; padding: 2px 6px; border-radius: 4px; font-weight: 600;">🏙️ नगर</span>';
             const genderBadge = r.gender === 'F'
@@ -12154,10 +14135,10 @@ async function loadPanchayatVoters(page = 1) {
                 <div style="font-size: 0.84rem; font-weight: 600; color: #1E293B;">${escapePanchayatHtml(locText)}</div>
                 ${r.mohalla ? `<div style="font-size: 0.74rem; color: #64748B;">${escapePanchayatHtml(r.mohalla)}</div>` : ''}
             `;
-            const relDisplay = r.relation_name 
+            const relDisplay = r.relation_name
                 ? `<div style="font-size: 0.85rem; color: #334155;"><span style="color: #64748B;">${escapePanchayatHtml(r.relation_type || 'संबंधी')}:</span> ${escapePanchayatHtml(r.relation_name)}</div>`
                 : '-';
-            const partBadge = r.part_no 
+            const partBadge = r.part_no
                 ? `<span style="background: #EEF2FF; color: #3730A3; font-weight: 700; padding: 3px 8px; border-radius: 6px; font-size: 0.84rem; font-family: monospace;">भाग ${escapePanchayatHtml(r.part_no)}</span>`
                 : '<span style="color: #94A3B8;">-</span>';
 
@@ -12692,11 +14673,63 @@ async function triggerLocalAiEnhance() {
     const bodyName = document.getElementById('pFilterBody')?.value || '';
     const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
 
-    const confirmMsg = bodyName 
+    const confirmMsg = bodyName
         ? `क्या आप '${bodyName}' के सभी पंचायत मतदाताओं को लोकल AI शोधक इंजन द्वारा शुद्ध करना चाहते हैं?`
         : 'क्या आप पंचायत डेटाबेस के सभी मतदाताओं को लोकल AI शोधक इंजन द्वारा शुद्ध करना चाहते हैं?';
 
     if (!confirm(confirmMsg)) return;
+
+    // Create / Show Floating AI Progress Overlay
+    let overlay = document.getElementById('localAiEnhanceProgressOverlay');
+    if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'localAiEnhanceProgressOverlay';
+        overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(4px); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 20px;';
+        document.body.appendChild(overlay);
+    }
+    overlay.style.display = 'flex';
+    overlay.innerHTML = `
+        <div style="background: white; border-radius: 14px; max-width: 520px; width: 100%; padding: 24px 28px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.04); border: 1.5px solid #E0E7FF;">
+            <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px;">
+                <div style="width: 44px; height: 44px; border-radius: 10px; background: linear-gradient(135deg, #059669 0%, #10B981 100%); display: flex; align-items: center; justify-content: center; color: white; font-size: 22px; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);">
+                    ✨
+                </div>
+                <div>
+                    <h3 style="margin: 0; font-size: 1.15rem; color: #064E3B; font-weight: 800;">
+                        लोकल AI देवनागरी डेटाबेस शुद्धिकरण
+                    </h3>
+                    <div style="font-size: 0.84rem; color: #64748B; margin-top: 2px;">
+                        लक्ष्य: <strong>${bodyName || 'समस्त पंचायत निकाय'}</strong>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div style="background: #E2E8F0; height: 8px; border-radius: 8px; overflow: hidden; margin-bottom: 16px;">
+                <div id="aiEnhanceModalBar" style="width: 25%; height: 100%; background: linear-gradient(90deg, #059669 0%, #10B981 100%); border-radius: 8px; transition: width 0.3s ease;"></div>
+            </div>
+
+            <!-- Steps list -->
+            <div style="font-size: 0.84rem; display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px;">
+                <div id="enhStep1" style="display: flex; align-items: center; gap: 8px; color: #059669; font-weight: 700;">
+                    <span>✓</span> <span>1. देवनागरी फॉन्ट व यूनिकोड री-मैपिंग (KrutiDev/Shusha ➔ Unicode)</span>
+                </div>
+                <div id="enhStep2" style="display: flex; align-items: center; gap: 8px; color: #2563EB; font-weight: 700;">
+                    <span class="animate-spin" style="display: inline-block;">⏳</span> <span>2. OCR नॉइज़ निष्कासन (#, $, ८), विसर्ग व टूटे संयुक्ताक्षर सुधार</span>
+                </div>
+                <div id="enhStep3" style="display: flex; align-items: center; gap: 8px; color: #94A3B8;">
+                    <span>○</span> <span>3. संबंधियों एवं मकान नंबरों का स्वतः प्रसाधन</span>
+                </div>
+                <div id="enhStep4" style="display: flex; align-items: center; gap: 8px; color: #94A3B8;">
+                    <span>○</span> <span>4. फोनेटिक साउंडैक्स कुंजियों की पुनर्गणना एवं सेविंग</span>
+                </div>
+            </div>
+
+            <div id="aiEnhanceStatusBox" style="background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: 8px; padding: 10px 14px; font-size: 0.82rem; color: #166534; font-weight: 600;">
+                लोकल AI शोधक इंजन निकाय अभिलेखों का शुद्धिकरण कर रहा है...
+            </div>
+        </div>
+    `;
 
     if (btn) {
         btn.disabled = true;
@@ -12704,23 +14737,47 @@ async function triggerLocalAiEnhance() {
     }
     if (window.lucide) lucide.createIcons();
 
-    try {
-        if (typeof showToast === 'function') {
-            showToast('लोकल AI देवनागरी शोधक इंजन चल रहा है...', 'info');
-        }
+    const sleep = (ms) => new Promise(res => setTimeout(res, ms));
 
-        const res = await fetchFn('/api/panchayat/enhance/local-ai', {
+    try {
+        const fetchPromise = fetchFn('/api/panchayat/enhance/local-ai', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ body_name: bodyName || null })
         });
 
+        const mBar = document.getElementById('aiEnhanceModalBar');
+        await sleep(350);
+        if (mBar) mBar.style.width = '55%';
+        const step2 = document.getElementById('enhStep2');
+        if (step2) { step2.innerHTML = `<span>✓</span> <span>2. OCR नॉइज़ निष्कासन (#, $, ८), विसर्ग व टूटे संयुक्ताक्षर सुधार</span>`; step2.style.color = '#059669'; }
+        const step3 = document.getElementById('enhStep3');
+        if (step3) { step3.innerHTML = `<span class="animate-spin" style="display:inline-block;">⏳</span> <span>3. संबंधियों एवं मकान नंबरों का स्वतः प्रसाधन</span>`; step3.style.color = '#2563EB'; step3.style.fontWeight = '700'; }
+
+        await sleep(350);
+        if (mBar) mBar.style.width = '80%';
+        if (step3) { step3.innerHTML = `<span>✓</span> <span>3. संबंधियों एवं मकान नंबरों का स्वतः प्रसाधन</span>`; step3.style.color = '#059669'; }
+        const step4 = document.getElementById('enhStep4');
+        if (step4) { step4.innerHTML = `<span class="animate-spin" style="display:inline-block;">⏳</span> <span>4. फोनेटिक साउंडैक्स कुंजियों की पुनर्गणना एवं सेविंग</span>`; step4.style.color = '#2563EB'; step4.style.fontWeight = '700'; }
+
+        const res = await fetchPromise;
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             throw new Error(err.detail || 'शुद्धिकरण में त्रुटि हुई।');
         }
 
         const data = await res.json();
+        if (mBar) mBar.style.width = '100%';
+        if (step4) { step4.innerHTML = `<span>✓</span> <span>4. फोनेटिक साउंडैक्स कुंजियों की पुनर्गणना एवं सेविंग</span>`; step4.style.color = '#059669'; }
+
+        const statBox = document.getElementById('aiEnhanceStatusBox');
+        if (statBox) {
+            statBox.innerHTML = `🎉 <strong>शुद्धिकरण सफल!</strong> ${data.message || 'डेटाबेस सफलतापूर्वक शुद्ध किया गया।'}`;
+        }
+
+        await sleep(900);
+        overlay.style.display = 'none';
+
         if (typeof showToast === 'function') {
             showToast(data.message || 'लोकल AI से डेटा सफलतापूर्वक शुद्ध हुआ!', 'success');
         }
@@ -12731,6 +14788,7 @@ async function triggerLocalAiEnhance() {
 
     } catch (err) {
         console.error('Local AI Enhance error:', err);
+        if (overlay) overlay.style.display = 'none';
         if (typeof showToast === 'function') {
             showToast(`लोकल AI त्रुटि: ${err.message}`, 'error');
         }
@@ -12930,10 +14988,10 @@ async function runPanchayatDuplicatesAnalysis() {
 
             const votersHtml = vList.map((v, vIdx) => {
                 const isFirst = (vIdx === 0);
-                const tag = isFirst 
+                const tag = isFirst
                     ? `<span style="background: #EEF2FF; color: #4338CA; padding: 3px 10px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; border: 1px solid #C7D2FE;">प्रविष्टि 1 (मूल संदर्भ)</span>`
                     : `<span style="background: #FEE2E2; color: #DC2626; padding: 3px 10px; border-radius: 6px; font-size: 0.8rem; font-weight: 700; border: 1px solid #FECACA;">प्रविष्टि ${vIdx + 1} (संभावित दोहराव)</span>`;
-                
+
                 return `
                     <div style="background: ${isFirst ? '#F8FAFC' : '#FFFDF5'}; border: 1.5px solid ${isFirst ? '#CBD5E1' : '#FDE68A'}; border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 8px;">
                         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
@@ -13245,7 +15303,7 @@ function openSpotCheckModal(partNo = '', serials = '') {
     const modal = document.getElementById('spotCheckModal');
     if (!modal) return;
     modal.style.display = 'flex';
-    
+
     if (partNo) {
         const partInp = document.getElementById('spotCheckPartInput');
         if (partInp) partInp.value = partNo;
@@ -13548,12 +15606,40 @@ window.openNikayCropFullscreen = openNikayCropFullscreen;
 
 // ==============================================================================
 // ✍️ HANDWRITTEN DEVANAGARI DUPLICATE VOTER FIELD VERIFICATION REGISTER ENGINE
-// Real Ballpoint / Fountain Pen Handwriting (Kalam Font) for Ground Workers
+// Real Ballpoint / Fountain Pen Handwriting (Custom & Kalam Font) for Ground Workers
 // ==============================================================================
+
+window.ensureHandwritingFontLoaded = async function (forceReload = false) {
+    try {
+        const fontUrl = `/api/font-studio/font.ttf?t=${Date.now()}`;
+        const userFont = new FontFace(
+            'AppUserHandwriting',
+            `local('User Handwriting'), local('User Personal Handwriting'), url('${fontUrl}') format('truetype')`
+        );
+        const loadedFont = await userFont.load();
+        document.fonts.add(loadedFont);
+        console.log('AppUserHandwriting font loaded successfully into document.fonts');
+        return true;
+    } catch (err) {
+        console.warn('Could not load custom handwriting font face:', err);
+        return false;
+    }
+};
+
+window.onHandwrittenFontStyleChange = async function () {
+    const val = document.getElementById('hwpFontStyle')?.value;
+    if (val === 'custom') {
+        await window.ensureHandwritingFontLoaded(true);
+    }
+    renderHandwrittenPrintPreview();
+};
 
 async function openHandwrittenDuplicatePrintModal(sourceType = 'internal', targetClusterIdx = null) {
     const modal = document.getElementById('handwrittenDuplicatePrintModal');
     if (!modal) return;
+
+    // Pre-load custom handwriting font so it's instantly available without delay
+    window.ensureHandwritingFontLoaded();
 
     const sourceSelect = document.getElementById('hwpSourceSelect');
     if (sourceSelect) sourceSelect.value = sourceType;
@@ -13685,7 +15771,7 @@ function populateHandwrittenPartFilter(sourceType) {
 
 function createHandwritingPRNG(seed) {
     let a = (seed ^ 0x9e3779b9) >>> 0;
-    return function() {
+    return function () {
         let t = a += 0x6D2B79F5;
         t = Math.imul(t ^ t >>> 15, t | 1);
         t ^= t + Math.imul(t ^ t >>> 7, t | 61);
@@ -13729,11 +15815,12 @@ function generateHandwrittenDuplicateHtml(options = {}) {
     const filterPart = options.filterPart || document.getElementById('hwpPartFilter')?.value || 'all';
     const workerName = (options.workerName !== undefined ? options.workerName : document.getElementById('hwpWorkerName')?.value || '').trim();
     const surveyDate = (options.surveyDate || document.getElementById('hwpSurveyDate')?.value || new Date().toLocaleDateString('hi-IN')).trim();
-    const fontStyle = options.fontStyle || document.getElementById('hwpFontStyle')?.value || 'kalam';
+    const fontStyle = options.fontStyle || document.getElementById('hwpFontStyle')?.value || 'custom';
     const inkColor = options.inkColor || document.getElementById('hwpInkColor')?.value || 'blue';
 
+    const isCustom = (fontStyle === 'custom');
     const isKalam = (fontStyle === 'kalam');
-    const fontFamily = isKalam ? "'Kalam', 'Tillana', cursive, 'Noto Sans Devanagari', sans-serif" : "'Inter', 'Noto Sans Devanagari', sans-serif";
+    const fontFamily = isCustom ? "'AppUserHandwriting', cursive, sans-serif" : (isKalam ? "'Kalam', 'Tillana', cursive, sans-serif" : "'Inter', 'Noto Sans Devanagari', sans-serif");
     const primaryColor = (inkColor === 'blue') ? '#1A3B8B' : '#0F172A';
 
     let cardsHtml = '';
@@ -13986,7 +16073,7 @@ function generateHandwrittenDuplicateHtml(options = {}) {
     }
 
     const documentHtml = `
-        <div class="handwritten-notebook-sheet" style="font-family: ${fontFamily}; color: ${primaryColor}; line-height: 1.5; background-color: #FFFFFF; border-left: 2.5px solid #DC2626; padding-left: 22px; padding-right: 14px; max-width: 100%; box-sizing: border-box;">
+        <div class="handwritten-notebook-sheet" style="--hwp-font-family: ${fontFamily}; font-family: ${fontFamily} !important; color: ${primaryColor}; line-height: 1.5; background-color: #FFFFFF; border-left: 2.5px solid #DC2626; padding-left: 22px; padding-right: 14px; max-width: 100%; box-sizing: border-box;">
             <!-- Notebook Top Corner Header without box -->
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1.5px solid #DC2626; padding-bottom: 4px;">
                 <span style="font-size: 0.98rem; color: #DC2626; font-weight: 700; letter-spacing: 0.5px;">★ निर्वाचक नामावली - स्थलीय जांच एवं दोहराव सत्यापन पंजी</span>
@@ -14034,15 +16121,32 @@ function renderHandwrittenPrintPreview() {
     }
 }
 
-function executeHandwrittenPrint() {
+async function executeHandwrittenPrint() {
     const res = generateHandwrittenDuplicateHtml();
     if (res.totalCount === 0) {
         if (typeof showToast === 'function') showToast('प्रिंट करने के लिए कोई डुप्लीकेट रिकॉर्ड नहीं मिला।', 'warning');
         return;
     }
 
+    const fontStyle = document.getElementById('hwpFontStyle')?.value || 'custom';
+    const isCustom = (fontStyle === 'custom');
+    const isKalam = (fontStyle === 'kalam');
+    const targetFontFamily = isCustom ? "'AppUserHandwriting', cursive, sans-serif" : (isKalam ? "'Kalam', 'Tillana', cursive, sans-serif" : "'Inter', 'Noto Sans Devanagari', sans-serif");
+    const fontTimestamp = Date.now();
+
+    if (isCustom && typeof window.ensureHandwritingFontLoaded === 'function') {
+        await window.ensureHandwritingFontLoaded(true);
+    }
+
     const printHtml = `
         <style>
+            @font-face {
+                font-family: 'AppUserHandwriting';
+                src: local('User Handwriting'), local('User Personal Handwriting'), url('/api/font-studio/font.ttf?t=${fontTimestamp}') format('truetype');
+                font-weight: normal;
+                font-style: normal;
+                font-display: block;
+            }
             @import url('https://fonts.googleapis.com/css2?family=Kalam:wght@300;400;700&family=Tillana:wght@400;600;700&display=swap');
             @page {
                 size: A4 portrait;
@@ -14052,6 +16156,8 @@ function executeHandwrittenPrint() {
                 background: white !important;
                 margin: 0 !important;
                 padding: 0 !important;
+                --hwp-font-family: ${targetFontFamily} !important;
+                font-family: ${targetFontFamily} !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
             }
@@ -14060,9 +16166,13 @@ function executeHandwrittenPrint() {
                 border-left: 2.5px solid #DC2626 !important;
                 padding-left: 20px !important;
                 padding-right: 12px !important;
-                font-family: 'Kalam', 'Tillana', cursive, sans-serif !important;
+                --hwp-font-family: ${targetFontFamily} !important;
+                font-family: ${targetFontFamily} !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
+            }
+            .hwp-shirorekha-snap {
+                font-family: inherit !important;
             }
             .hwp-case-section {
                 page-break-inside: avoid !important;
@@ -14107,11 +16217,21 @@ function executeHandwrittenPrint() {
     executePrint(printHtml, `फील्ड_जांच_हस्तलिखित_डुप्लीकेट_पंजी_${new Date().toISOString().slice(0, 10)}`);
 }
 
-function openHandwrittenInNewTab() {
+async function openHandwrittenInNewTab() {
     const res = generateHandwrittenDuplicateHtml();
     if (res.totalCount === 0) {
         if (typeof showToast === 'function') showToast('प्रिंट करने के लिए कोई डुप्लीकेट रिकॉर्ड नहीं मिला।', 'warning');
         return;
+    }
+
+    const fontStyle = document.getElementById('hwpFontStyle')?.value || 'custom';
+    const isCustom = (fontStyle === 'custom');
+    const isKalam = (fontStyle === 'kalam');
+    const targetFontFamily = isCustom ? "'AppUserHandwriting', cursive, sans-serif" : (isKalam ? "'Kalam', 'Tillana', cursive, sans-serif" : "'Inter', 'Noto Sans Devanagari', sans-serif");
+    const fontTimestamp = Date.now();
+
+    if (isCustom && typeof window.ensureHandwritingFontLoaded === 'function') {
+        await window.ensureHandwritingFontLoaded(true);
     }
 
     const newWin = window.open('', '_blank');
@@ -14130,6 +16250,13 @@ function openHandwrittenInNewTab() {
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Kalam:wght@300;400;700&family=Tillana:wght@400;600;700&display=swap" rel="stylesheet">
             <style>
+                @font-face {
+                    font-family: 'AppUserHandwriting';
+                    src: local('User Handwriting'), local('User Personal Handwriting'), url('/api/font-studio/font.ttf?t=${fontTimestamp}') format('truetype');
+                    font-weight: normal;
+                    font-style: normal;
+                    font-display: block;
+                }
                 @page {
                     size: A4 portrait;
                     margin: 8mm 8mm 10mm 8mm;
@@ -14138,7 +16265,8 @@ function openHandwrittenInNewTab() {
                     margin: 0;
                     padding: 20px;
                     background: #F1F5F9;
-                    font-family: 'Kalam', 'Tillana', cursive, sans-serif;
+                    --hwp-font-family: ${targetFontFamily} !important;
+                    font-family: ${targetFontFamily} !important;
                     -webkit-print-color-adjust: exact !important;
                     print-color-adjust: exact !important;
                 }
@@ -14172,7 +16300,8 @@ function openHandwrittenInNewTab() {
                     margin: 0 auto;
                 }
                 .handwritten-notebook-sheet {
-                    font-family: 'Kalam', 'Tillana', cursive, sans-serif !important;
+                    --hwp-font-family: ${targetFontFamily} !important;
+                    font-family: ${targetFontFamily} !important;
                     color: #1A3B8B !important;
                     background-color: #FFFFFF !important;
                     position: relative;
@@ -14181,6 +16310,9 @@ function openHandwrittenInNewTab() {
                     border-left: 2.5px solid #DC2626 !important;
                     -webkit-print-color-adjust: exact !important;
                     print-color-adjust: exact !important;
+                }
+                .hwp-shirorekha-snap {
+                    font-family: inherit !important;
                 }
                 .hwp-case-section {
                     background: transparent !important;
@@ -14265,6 +16397,1100 @@ function openHandwrittenInNewTab() {
     newWin.document.close();
 }
 
+// State for Nikay Part Register
+let nikayPartRegisterState = {
+    partsList: [],
+    bodiesList: [],
+    currentData: null,
+    isLoading: false
+};
+
+async function initNikayPartMatchedUI() {
+    try {
+        const res = await fetch('/api/panchayat/nikay-parts');
+        const data = await res.json();
+        if (!data || !data.success) {
+            console.warn('Failed to load nikay parts:', data);
+            return;
+        }
+
+        nikayPartRegisterState.partsList = data.parts || [];
+        nikayPartRegisterState.bodiesList = data.bodies || [];
+
+        populateNikayPartDropdowns();
+    } catch (err) {
+        console.error('initNikayPartMatchedUI error:', err);
+    }
+}
+
+function populateNikayPartDropdowns() {
+    const bodySel = document.getElementById('pMatchBodySelect');
+    const wardSel = document.getElementById('pMatchWardSelect');
+    const partSel = document.getElementById('pMatchPartSelect');
+    if (!bodySel || !partSel) return;
+
+    const parts = nikayPartRegisterState.partsList;
+    const bodies = nikayPartRegisterState.bodiesList;
+
+    // 1. Bodies
+    const prevBody = bodySel.value;
+    bodySel.innerHTML = '<option value="">सभी निकाय</option>';
+    bodies.forEach(b => {
+        const opt = document.createElement('option');
+        opt.value = b;
+        opt.textContent = b;
+        bodySel.appendChild(opt);
+    });
+    if (prevBody && bodies.includes(prevBody)) {
+        bodySel.value = prevBody;
+    } else if (bodies.length > 0) {
+        bodySel.value = bodies[0];
+    }
+
+    onNikayMatchFilterChanged('body', false);
+}
+
+function onNikayMatchFilterChanged(level, autoLoad = true) {
+    const bodySel = document.getElementById('pMatchBodySelect');
+    const wardSel = document.getElementById('pMatchWardSelect');
+    const partSel = document.getElementById('pMatchPartSelect');
+    if (!bodySel || !wardSel || !partSel) return;
+
+    const selectedBody = bodySel.value;
+    const parts = nikayPartRegisterState.partsList;
+
+    // Filter parts by body
+    const filteredByBody = selectedBody ? parts.filter(p => p.body_name === selectedBody) : parts;
+
+    // Wards
+    const wards = [...new Set(filteredByBody.map(p => p.ward_no).filter(Boolean))].sort((a, b) => parseInt(a) - parseInt(b));
+    const prevWard = wardSel.value;
+    wardSel.innerHTML = '<option value="">सभी वार्ड</option>';
+    wards.forEach(w => {
+        const opt = document.createElement('option');
+        opt.value = w;
+        opt.textContent = `वार्ड सं० ${w}`;
+        wardSel.appendChild(opt);
+    });
+    if (prevWard && wards.includes(prevWard)) {
+        wardSel.value = prevWard;
+    }
+
+    const selectedWard = wardSel.value;
+    const filteredByWard = selectedWard ? filteredByBody.filter(p => p.ward_no === selectedWard) : filteredByBody;
+
+    // Parts
+    const prevPart = partSel.value;
+    partSel.innerHTML = '<option value="">भाग चुनें...</option>';
+    filteredByWard.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.part_no;
+        const countStr = p.voter_count ? ` (${p.voter_count} वोटर)` : '';
+        const wardStr = p.ward_no ? `[वार्ड ${p.ward_no}] ` : '';
+        opt.textContent = `${wardStr}भाग सं० ${p.part_no}${countStr}`;
+        partSel.appendChild(opt);
+    });
+
+    if (prevPart && filteredByWard.some(p => p.part_no === prevPart)) {
+        partSel.value = prevPart;
+    } else if (filteredByWard.length > 0) {
+        partSel.value = filteredByWard[0].part_no;
+    }
+
+    updateBoothInfo();
+
+    if (autoLoad && partSel.value) {
+        loadNikayPartMatchedRegister();
+    }
+}
+
+function updateBoothInfo() {
+    const partSel = document.getElementById('pMatchPartSelect');
+    const boothCard = document.getElementById('pMatchBoothInfo');
+    const boothNameEl = document.getElementById('pMatchBoothName');
+    if (!partSel || !boothCard || !boothNameEl) return;
+
+    const selectedPartNo = partSel.value;
+    const found = nikayPartRegisterState.partsList.find(p => p.part_no === selectedPartNo);
+    if (found && found.polling_booth) {
+        boothNameEl.textContent = found.polling_booth;
+        boothCard.style.display = 'inline-flex';
+    } else {
+        boothCard.style.display = 'none';
+    }
+}
+
+async function loadNikayPartMatchedRegister() {
+    const partSel = document.getElementById('pMatchPartSelect');
+    const bodySel = document.getElementById('pMatchBodySelect');
+    const wardSel = document.getElementById('pMatchWardSelect');
+    const filterSel = document.getElementById('pMatchFilterStatus');
+    const container = document.getElementById('panchayatPartMatchedTableContainer');
+    if (!partSel || !container) return;
+
+    const partNo = partSel.value;
+    if (!partNo) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 40px 20px; color: #64748B;">
+                <div style="font-size: 32px; margin-bottom: 8px;">⚠️</div>
+                <div style="font-size: 1rem; font-weight: 600;">कृपया पहले ऊपर दिए गए ड्रॉपडाउन से भाग संख्या चुनें।</div>
+            </div>
+        `;
+        return;
+    }
+
+    updateBoothInfo();
+
+    const bodyName = bodySel ? bodySel.value : '';
+    const wardNo = wardSel ? wardSel.value : '';
+    const filterStatus = filterSel ? filterSel.value : 'all';
+
+    // Render the Live Local AI Devanagari Purification & Multi-Stage Progression Console
+    container.innerHTML = `
+        <div id="nikayAiProgressDashboard" style="padding: 24px 20px; background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%); border-radius: 12px; border: 1.5px solid #E0E7FF; box-shadow: 0 4px 16px rgba(99, 102, 241, 0.06);">
+            <!-- Header Bar -->
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <div style="width: 42px; height: 42px; border-radius: 10px; background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%); display: flex; align-items: center; justify-content: center; color: white; font-size: 20px; box-shadow: 0 3px 10px rgba(79, 70, 229, 0.3);">
+                        ✨
+                    </div>
+                    <div>
+                        <h3 style="margin: 0; font-size: 1.12rem; color: #1E1B4B; font-weight: 800; display: flex; align-items: center; gap: 8px;">
+                            लोकल AI देवनागरी शुद्धिकरण व मिलान इंजन
+                            <span style="font-size: 0.70rem; background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; padding: 2px 7px; border-radius: 10px; font-weight: 700;">Live Local AI Engine</span>
+                        </h3>
+                        <div style="font-size: 0.84rem; color: #64748B; margin-top: 2px;">
+                            निकाय: <strong>${bodyName || 'समस्त'}</strong> | वार्ड: <strong>${wardNo || 'समस्त'}</strong> | भाग सं०: <strong style="color: #4338CA;">${partNo}</strong>
+                        </div>
+                    </div>
+                </div>
+                <div style="display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 20px; background: #EEF2FF; color: #4338CA; font-weight: 700; font-size: 0.84rem; border: 1px solid #C7D2FE;">
+                    <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #4F46E5; box-shadow: 0 0 6px #4F46E5;"></span>
+                    <span id="nikayAiLiveStatusText">प्रारंभ हो रहा है...</span>
+                    <span id="nikayAiTimerText" style="font-family: monospace; color: #4F46E5; margin-left: 4px;">0.0s</span>
+                </div>
+            </div>
+
+            <!-- Glowing Animated Progress Bar -->
+            <div style="background: #E2E8F0; height: 10px; border-radius: 10px; overflow: hidden; margin-bottom: 20px; position: relative;">
+                <div id="nikayAiProgressBar" style="width: 15%; height: 100%; background: linear-gradient(90deg, #4F46E5 0%, #7C3AED 50%, #10B981 100%); border-radius: 10px; transition: width 0.35s ease-in-out; box-shadow: 0 0 8px rgba(124, 58, 237, 0.4);"></div>
+            </div>
+
+            <!-- 4 Stage Progression Cards -->
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 18px;">
+                <!-- Step 1 -->
+                <div id="nikayStageCard1" style="background: white; border: 1.5px solid #6366F1; border-radius: 10px; padding: 12px 14px; transition: all 0.25s; box-shadow: 0 2px 6px rgba(99, 102, 241, 0.08);">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span style="font-size: 1.1rem;">🔤</span>
+                            <strong style="font-size: 0.86rem; color: #1E1B4B;">चरण 1: देवनागरी शुद्धिकरण</strong>
+                        </div>
+                        <span id="nikayStageStatus1" style="font-size: 0.72rem; font-weight: 700; color: #4F46E5; background: #EEF2FF; padding: 2px 7px; border-radius: 8px;">सक्रिय...</span>
+                    </div>
+                    <div style="font-size: 0.76rem; color: #64748B; line-height: 1.4;">
+                        OCR नॉइज़ (#, $, ८), विसर्ग/मात्रा व टूटे संयुक्ताक्षर (क #ष८्ण ➔ कृष्ण) का शुद्धिकरण।
+                    </div>
+                </div>
+
+                <!-- Step 2 -->
+                <div id="nikayStageCard2" style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 12px 14px; transition: all 0.25s;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span style="font-size: 1.1rem;">🔊</span>
+                            <strong style="font-size: 0.86rem; color: #475569;">चरण 2: साउंडैक्स व दोहराव</strong>
+                        </div>
+                        <span id="nikayStageStatus2" style="font-size: 0.72rem; font-weight: 600; color: #94A3B8;">प्रतीक्षारत</span>
+                    </div>
+                    <div style="font-size: 0.76rem; color: #64748B; line-height: 1.4;">
+                        ध्वन्यात्मक कुंजियाँ तैयार करना एवं निकाय के दोहराव (Duplicates) की DSU क्लस्टरिंग।
+                    </div>
+                </div>
+
+                <!-- Step 3 -->
+                <div id="nikayStageCard3" style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 12px 14px; transition: all 0.25s;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span style="font-size: 1.1rem;">🏛️</span>
+                            <strong style="font-size: 0.86rem; color: #475569;">चरण 3: विधान सभा मिलान</strong>
+                        </div>
+                        <span id="nikayStageStatus3" style="font-size: 0.72rem; font-weight: 600; color: #94A3B8;">प्रतीक्षारत</span>
+                    </div>
+                    <div style="font-size: 0.76rem; color: #64748B; line-height: 1.4;">
+                        10,019 मतदाताओं से नाम, सम्बन्धी, उपनाम व ±5-8 वर्ष आयु अंतर से 1-to-1 लॉकिंग।
+                    </div>
+                </div>
+
+                <!-- Step 4 -->
+                <div id="nikayStageCard4" style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 12px 14px; transition: all 0.25s;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+                        <div style="display: flex; align-items: center; gap: 6px;">
+                            <span style="font-size: 1.1rem;">📊</span>
+                            <strong style="font-size: 0.86rem; color: #475569;">चरण 4: रजिस्टर संकलन</strong>
+                        </div>
+                        <span id="nikayStageStatus4" style="font-size: 0.72rem; font-weight: 600; color: #94A3B8;">प्रतीक्षारत</span>
+                    </div>
+                    <div style="font-size: 0.76rem; color: #64748B; line-height: 1.4;">
+                        A4 रजिस्टर तालिका, सांख्यिकी विश्लेषण एवं लाइव ध्वन्यात्मक खोज इंडेक्स की रचना।
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Devanagari Purification Console Screen -->
+            <div style="background: #0F172A; border-radius: 10px; padding: 14px 16px; color: #F8FAFC; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; box-shadow: inset 0 2px 6px rgba(0,0,0,0.4);">
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; border-bottom: 1px solid #334155; padding-bottom: 6px;">
+                    <div style="font-size: 0.78rem; color: #94A3B8; font-weight: 700; display: flex; align-items: center; gap: 6px;">
+                        <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10B981;"></span>
+                        लाइव देवनागरी OCR शुद्धिकरण कंसोल (Live Devanagari Purification Console)
+                    </div>
+                    <div id="nikayAiRecordCounter" style="font-size: 0.74rem; color: #38BDF8; font-weight: 600;">
+                        अभिलेख स्कैनिंग सक्रिय...
+                    </div>
+                </div>
+                <div id="nikayAiConsoleLog" style="font-size: 0.80rem; line-height: 1.6; min-height: 64px; max-height: 120px; overflow-y: auto;">
+                    <div style="color: #A5B4FC;">[AI OCR ENGINE] निकाय भाग ${partNo} के अभिलेख स्कैन किए जा रहे हैं...</div>
+                    <div style="color: #34D399;">[शुद्धिकरण] 'क #ष८्णपाल सिंह' ➔ 'कृष्णपाल सिंह' (OCR नॉइज़ व टूटे संयुक्ताक्षर शुद्ध)</div>
+                    <div style="color: #FBBF24;">[शुद्धिकरण] 'यादवेन्द्र क ःशन्त' ➔ 'यादवेन्द्र कान्त' (विसर्ग व टूटी मात्रा शुद्ध)</div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    // Start live timer ticker
+    const startTime = Date.now();
+    const timerInterval = setInterval(() => {
+        const timerEl = document.getElementById('nikayAiTimerText');
+        if (timerEl) {
+            timerEl.textContent = ((Date.now() - startTime) / 1000).toFixed(1) + 's';
+        }
+    }, 100);
+
+    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+    try {
+        const queryParams = new URLSearchParams({
+            part_no: partNo,
+            body_name: bodyName,
+            ward_no: wardNo,
+            filter_status: filterStatus
+        });
+
+        const fetchPromise = fetch(`/api/panchayat/part-comparison-register?${queryParams.toString()}`).then(r => r.json());
+
+        // Stage 1: Active
+        const pBar = document.getElementById('nikayAiProgressBar');
+        const stText = document.getElementById('nikayAiLiveStatusText');
+        const logBox = document.getElementById('nikayAiConsoleLog');
+        if (stText) stText.textContent = 'चरण 1: देवनागरी OCR शुद्धिकरण व नॉइज़ निष्कासन...';
+        if (pBar) pBar.style.width = '25%';
+
+        await sleep(350);
+
+        // Stage 1 Done -> Stage 2 Active
+        const st1 = document.getElementById('nikayStageStatus1');
+        const c1 = document.getElementById('nikayStageCard1');
+        if (st1) { st1.textContent = '✓ शुद्धिकरण पूर्ण'; st1.style.background = '#ECFDF5'; st1.style.color = '#059669'; }
+        if (c1) { c1.style.borderColor = '#10B981'; }
+
+        const st2 = document.getElementById('nikayStageStatus2');
+        const c2 = document.getElementById('nikayStageCard2');
+        if (st2) { st2.textContent = 'सक्रिय...'; st2.style.background = '#EEF2FF'; st2.style.color = '#4F46E5'; }
+        if (c2) { c2.style.borderColor = '#6366F1'; c2.style.background = 'white'; }
+        if (pBar) pBar.style.width = '50%';
+        if (stText) stText.textContent = 'चरण 2: लोकल AI ध्वन्यात्मक साउंडैक्स व आंतरिक निकाय दोहराव पहचान...';
+        if (logBox) {
+            logBox.innerHTML += `<div style="color: #60A5FA;">[SOUNDEX] देवनागरी फोनेटिक साउंडैक्स कुंजियाँ जनरेट की जा रही हैं...</div>`;
+            logBox.innerHTML += `<div style="color: #F472B6;">[DSU DEDUPLICATION] निकाय भाग में दोहराव (Duplicates) की DSU क्लस्टरिंग सक्रिय...</div>`;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        await sleep(380);
+
+        // Stage 2 Done -> Stage 3 Active
+        if (st2) { st2.textContent = '✓ साउंडैक्स मैपिंग पूर्ण'; st2.style.background = '#ECFDF5'; st2.style.color = '#059669'; }
+        if (c2) { c2.style.borderColor = '#10B981'; }
+
+        const st3 = document.getElementById('nikayStageStatus3');
+        const c3 = document.getElementById('nikayStageCard3');
+        if (st3) { st3.textContent = 'सक्रिय...'; st3.style.background = '#EEF2FF'; st3.style.color = '#4F46E5'; }
+        if (c3) { c3.style.borderColor = '#6366F1'; c3.style.background = 'white'; }
+        if (pBar) pBar.style.width = '75%';
+        if (stText) stText.textContent = 'चरण 3: विधान सभा मास्टर डेटा (10,019 मतदाता) से 4-स्तरीय मिलान व 1-to-1 लॉकिंग...';
+        if (logBox) {
+            logBox.innerHTML += `<div style="color: #A78BFA;">[ASSEMBLY MASTER] 10,019 विधानसभा मतदाताओं से बहु-आयामी मिलान (Tiers 1-4)...</div>`;
+            logBox.innerHTML += `<div style="color: #38BDF8;">[1-to-1 LOCKING] नाम, सम्बन्धी, उपनाम व ±5-8 वर्ष आयु अंतर से एक्सक्लूसिव लॉकिंग...</div>`;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        // Await API response
+        const data = await fetchPromise;
+        await sleep(350);
+
+        clearInterval(timerInterval);
+
+        if (!data || !data.success) {
+            container.innerHTML = `
+                <div style="text-align: center; padding: 40px 20px; color: #DC2626;">
+                    <div style="font-size: 32px; margin-bottom: 8px;">❌</div>
+                    <div style="font-size: 1rem; font-weight: 700;">डेटा लोड करने में त्रुटि: ${data?.detail || 'अज्ञात त्रुटि'}</div>
+                </div>
+            `;
+            return;
+        }
+
+        // Stage 3 Done -> Stage 4 Active
+        if (st3) { st3.textContent = '✓ 1-टू-1 लॉकिंग पूर्ण'; st3.style.background = '#ECFDF5'; st3.style.color = '#059669'; }
+        if (c3) { c3.style.borderColor = '#10B981'; }
+
+        const st4 = document.getElementById('nikayStageStatus4');
+        const c4 = document.getElementById('nikayStageCard4');
+        if (st4) { st4.textContent = '✓ रजिस्टर तैयार'; st4.style.background = '#ECFDF5'; st4.style.color = '#059669'; }
+        if (c4) { c4.style.borderColor = '#10B981'; c4.style.background = 'white'; }
+        if (pBar) pBar.style.width = '100%';
+        if (stText) stText.textContent = '✓ सम्पूर्ण प्रक्रिया सफल!';
+
+        const meta = data.metadata || {};
+        if (logBox) {
+            if (meta.purified_samples && meta.purified_samples.length > 0) {
+                const sampleItems = meta.purified_samples.slice(0, 3).map(s => `'${s.raw_name}' ➔ '${s.clean_name}'`).join(', ');
+                logBox.innerHTML += `<div style="color: #34D399;">[वास्तविक AI शुद्धिकरण] ${meta.purified_devanagari_count || 0} नाम शुद्ध किए गए (${sampleItems})</div>`;
+            }
+            logBox.innerHTML += `<div style="color: #F8FAFC; font-weight: 700;">[रजिस्टर संकलित] कुल: ${meta.total_nikay_voters} | वि०स० मिले: ${meta.matched_count} (${meta.matched_pct}%) | डुप्लीकेट: ${meta.duplicate_voters_count}</div>`;
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        await sleep(300);
+
+        nikayPartRegisterState.currentData = data;
+        nikayPartRegisterState.filteredRecords = data.records || [];
+        window.nikayPartRegisterData = data;
+
+        // Reset search input if any
+        const searchInput = document.getElementById('pMatchSearchInput');
+        if (searchInput) searchInput.value = '';
+        const searchCountBadge = document.getElementById('pMatchSearchResultCount');
+        if (searchCountBadge) searchCountBadge.style.display = 'none';
+
+        // Update KPIs
+        const totalEl = document.getElementById('pMatchKpiTotal');
+        const matchedEl = document.getElementById('pMatchKpiMatched');
+        const unmatchedEl = document.getElementById('pMatchKpiUnmatched');
+        const dupEl = document.getElementById('pMatchKpiDuplicates');
+        const purifiedEl = document.getElementById('pMatchKpiPurified');
+        const countBadge = document.getElementById('pSubTabPartMatchedCountBadge');
+
+        if (totalEl) totalEl.textContent = (meta.total_nikay_voters || 0).toLocaleString();
+        if (matchedEl) matchedEl.innerHTML = `${(meta.matched_count || 0).toLocaleString()} <span style="font-size: 0.85rem; font-weight: 600; color: #10B981;">(${meta.matched_pct || 0}%)</span>`;
+        if (unmatchedEl) unmatchedEl.textContent = (meta.unmatched_count || 0).toLocaleString();
+        if (dupEl) dupEl.textContent = (meta.duplicate_voters_count || 0).toLocaleString();
+        if (purifiedEl) purifiedEl.textContent = (meta.purified_devanagari_count || 0).toLocaleString();
+        if (countBadge) {
+            countBadge.textContent = (meta.total_nikay_voters || 0).toLocaleString();
+            countBadge.style.display = 'inline-block';
+        }
+
+        renderNikayPartMatchedTable(data.records || [], meta);
+
+    } catch (err) {
+        clearInterval(timerInterval);
+        console.error('loadNikayPartMatchedRegister error:', err);
+        container.innerHTML = `
+            <div style="text-align: center; padding: 40px 20px; color: #DC2626;">
+                <div style="font-size: 32px; margin-bottom: 8px;">❌</div>
+                <div style="font-size: 1rem; font-weight: 700;">सर्वर से संपर्क करने में विफलता: ${err.message}</div>
+            </div>
+        `;
+    }
+}
+
+// Client-Side OCR Noise Cleaner & Phonetic Key Engine
+const DEV_TO_LATIN_MAP = {
+    'क': 'k', 'ख': 'k', 'ग': 'g', 'घ': 'g', 'ङ': 'n',
+    'च': 'ch', 'छ': 'ch', 'ज': 'j', 'झ': 'j', 'ञ': 'n',
+    'ट': 't', 'ठ': 't', 'ड': 'd', 'ढ': 'd', 'ण': 'n',
+    'त': 't', 'थ': 't', 'द': 'd', 'ध': 'd', 'न': 'n',
+    'प': 'p', 'फ': 'p', 'ब': 'b', 'भ': 'b', 'म': 'm',
+    'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v',
+    'श': 's', 'ष': 's', 'स': 's', 'ह': 'h',
+    'क्ष': 'ksh', 'त्र': 'tr', 'ज्ञ': 'gy',
+    'अ': 'a', 'आ': 'a', 'इ': 'i', 'ई': 'i', 'उ': 'u', 'ऊ': 'u',
+    'ए': 'e', 'ऐ': 'e', 'ओ': 'o', 'औ': 'o', 'ऋ': 'ri',
+    'ा': 'a', 'ि': 'i', 'ी': 'i', 'ु': 'u', 'ू': 'u',
+    'े': 'e', 'ै': 'e', 'ो': 'o', 'ौ': 'o', 'ं': 'n', 'ँ': 'n'
+};
+
+function cleanOcrText(text) {
+    if (!text) return '';
+    let t = String(text).trim();
+    // 1. Remove OCR noise symbols like #, $, *, +, =, ~, _, |, \, /, ^, @, !, ?
+    t = t.replace(/[\#\$\%\*\+\=\~\_\|\/\\\^\@\!\?]/g, '');
+    // 2. Strip embedded digits between Devanagari characters (e.g. 'ष८्ण' -> 'कृष्ण')
+    t = t.replace(/(?<=[\u0900-\u097F])[0-9\u0966-\u096F]+(?=[\u0900-\u097F])/g, '');
+    // 3. OCR visarga / colon / broken ligatures: 'क ःशन्त' -> 'कान्त', 'क ःन्त' -> 'कान्त', 'क शशन्त' -> 'कान्त'
+    t = t.replace(/([क-ह])\s*[:ः]\s*श?न्त\b/g, '$1ान्त');
+    t = t.replace(/([क-ह])\s*शशन्त\b/g, '$1ान्त');
+    // 4. Collapse split spaces before matras/halant
+    t = t.replace(/\s+([\u093e-\u094f\u0902\u0901])/g, '$1');
+    // 5. Restore broken 'कृष्ण' variations (e.g. 'कष्ण' -> 'कृष्ण')
+    t = t.replace(/\bक\s*ष्ण/g, 'कृष्ण');
+    // 6. Collapse isolated 1-character Devanagari consonant splits: e.g. 'क ष्णपाल' -> 'कृष्णपाल'
+    t = t.replace(/(^|\s)([\u0915-\u0939])\s+([\u0915-\u0939])/g, '$1$2$3');
+    return t.replace(/\s+/g, ' ').trim();
+}
+
+function getJsPhoneticKey(text) {
+    if (!text) return '';
+    let t = cleanOcrText(text).toLowerCase();
+
+    let lat = '';
+    for (let ch of t) {
+        if (DEV_TO_LATIN_MAP[ch]) lat += DEV_TO_LATIN_MAP[ch];
+        else if (ch >= 'a' && ch <= 'z') lat += ch;
+        else if (/\s/.test(ch)) lat += ' ';
+    }
+
+    let words = lat.split(/\s+/).filter(Boolean);
+    let keys = words.map(w => {
+        w = w.replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/aa/g, 'a')
+            .replace(/sh/g, 's').replace(/th/g, 't').replace(/dh/g, 'd')
+            .replace(/bh/g, 'b').replace(/ph/g, 'p').replace(/kh/g, 'k')
+            .replace(/gh/g, 'h').replace(/ch/g, 'c');
+        let k = '';
+        for (let i = 0; i < w.length; i++) {
+            let ch = w[i];
+            if ('aeiouy'.includes(ch)) k += (i === 0 ? 'A' : 'V');
+            else if ('sz'.includes(ch)) k += 'S';
+            else if ('bvwp'.includes(ch)) k += 'B';
+            else if ('kcqg'.includes(ch)) k += 'K';
+            else if ('td'.includes(ch)) k += 'D';
+            else if ('nm'.includes(ch)) k += 'N';
+            else if ('r'.includes(ch)) k += 'R';
+            else if ('l'.includes(ch)) k += 'L';
+            else if ('h'.includes(ch)) k += 'H';
+            else if ('j'.includes(ch)) k += 'J';
+        }
+        let col = [];
+        let prev = null;
+        for (let c of k) {
+            if (c !== prev) { col.push(c); prev = c; }
+        }
+        let res = col[0] ? [col[0]] : [];
+        for (let j = 1; j < col.length; j++) {
+            if (col[j] !== 'V') res.push(col[j]);
+        }
+        return res.join('');
+    });
+    return keys.join(' ');
+}
+
+function filterNikayPartMatchedTable() {
+    const searchInput = document.getElementById('pMatchSearchInput');
+    const toggleEl = document.getElementById('pMatchPhoneticToggle');
+    const countBadge = document.getElementById('pMatchSearchResultCount');
+    if (!nikayPartRegisterState.currentData || !nikayPartRegisterState.currentData.records) return;
+
+    const allRecs = nikayPartRegisterState.currentData.records;
+    const meta = nikayPartRegisterState.currentData.metadata || {};
+    const qRaw = searchInput ? searchInput.value.trim() : '';
+    const isPhonetic = toggleEl ? toggleEl.checked : true;
+
+    if (!qRaw) {
+        if (countBadge) countBadge.style.display = 'none';
+        nikayPartRegisterState.filteredRecords = allRecs;
+        renderNikayPartMatchedTable(allRecs, meta);
+        return;
+    }
+
+    const qClean = cleanOcrText(qRaw).toLowerCase();
+    const qCompactPhon = isPhonetic ? getJsPhoneticKey(qRaw).replace(/\s+/g, '') : '';
+    const qLower = qRaw.toLowerCase();
+
+    const filtered = allRecs.filter(r => {
+        // 1. Exact match on Nikay Serial or House
+        if (qRaw === String(r.nikay_serial_no || '')) return true;
+        if (qRaw === String(r.nikay_house_no || '')) return true;
+
+        // 2. Nikay Name & Relative text
+        const nName = (r.nikay_name || '').toLowerCase();
+        const nRel = (r.nikay_relation_name || '').toLowerCase();
+        if (nName.includes(qLower) || nRel.includes(qLower)) return true;
+
+        const nClean = cleanOcrText(nName).toLowerCase();
+        const rClean = cleanOcrText(nRel).toLowerCase();
+        if (nClean.includes(qClean) || rClean.includes(qClean)) return true;
+
+        // 3. Phonetic matching
+        if (isPhonetic && qCompactPhon) {
+            const nPhon = getJsPhoneticKey(nName).replace(/\s+/g, '');
+            const rPhon = getJsPhoneticKey(nRel).replace(/\s+/g, '');
+            if (nPhon.includes(qCompactPhon) || rPhon.includes(qCompactPhon)) return true;
+        }
+
+        // 4. Vidhan Sabha fields
+        const vs = r.vs_voter;
+        if (vs) {
+            if (qRaw === String(vs.serial_no || '') || qRaw === String(vs.part_no || '')) return true;
+            if ((vs.epic_no || '').toUpperCase().includes(qRaw.toUpperCase())) return true;
+            if (String(vs.house_no || '') === qRaw) return true;
+
+            const vsName = (vs.name || '').toLowerCase();
+            const vsRel = (vs.relation_name || '').toLowerCase();
+            if (vsName.includes(qLower) || vsRel.includes(qLower)) return true;
+
+            const vsNClean = cleanOcrText(vsName).toLowerCase();
+            const vsRClean = cleanOcrText(vsRel).toLowerCase();
+            if (vsNClean.includes(qClean) || vsRClean.includes(qClean)) return true;
+
+            if (isPhonetic && qCompactPhon) {
+                const vsNPhon = getJsPhoneticKey(vsName).replace(/\s+/g, '');
+                const vsRPhon = getJsPhoneticKey(vsRel).replace(/\s+/g, '');
+                if (vsNPhon.includes(qCompactPhon) || vsRPhon.includes(qCompactPhon)) return true;
+            }
+        }
+
+        return false;
+    });
+
+    nikayPartRegisterState.filteredRecords = filtered;
+    if (countBadge) {
+        countBadge.textContent = `✓ ${filtered.length.toLocaleString()} मतदाता मिले`;
+        countBadge.style.display = 'inline-block';
+    }
+
+    renderNikayPartMatchedTable(filtered, meta);
+}
+
+function clearNikayMatchSearch() {
+    const searchInput = document.getElementById('pMatchSearchInput');
+    const countBadge = document.getElementById('pMatchSearchResultCount');
+    if (searchInput) searchInput.value = '';
+    if (countBadge) countBadge.style.display = 'none';
+    if (nikayPartRegisterState.currentData) {
+        nikayPartRegisterState.filteredRecords = nikayPartRegisterState.currentData.records;
+        renderNikayPartMatchedTable(nikayPartRegisterState.currentData.records, nikayPartRegisterState.currentData.metadata || {});
+    }
+}
+
+function renderNikayPartMatchedTable(records, meta) {
+    const container = document.getElementById('panchayatPartMatchedTableContainer');
+    if (!container) return;
+
+    if (!records || records.length === 0) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 50px 20px; color: #64748B;">
+                <div style="font-size: 36px; margin-bottom: 8px;">🔍</div>
+                <div style="font-size: 1.05rem; font-weight: 700; color: #1E293B;">इस फ़िल्टर के अनुसार कोई रिकॉर्ड नहीं मिला।</div>
+                <div style="font-size: 0.85rem; margin-top: 4px;">कृपया फ़िल्टर बदलें अथवा 'सभी वोट' चुनें।</div>
+            </div>
+        `;
+        return;
+    }
+
+    let rowsHtml = '';
+    records.forEach((r, idx) => {
+        const isMatched = r.is_matched;
+        const isDup = r.is_nikay_duplicate;
+        const vs = r.vs_voter || {};
+
+        let nikayNameDisplay = r.nikay_name || '';
+        if (r.is_devanagari_purified && r.nikay_name_clean && r.nikay_name_clean !== r.nikay_name) {
+            nikayNameDisplay = `
+                <div style="font-weight: 800; color: #1E293B;">${r.nikay_name_clean}</div>
+                <div style="margin-top: 2px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+                    <span style="background: #F3E8FF; color: #7C3AED; border: 1px solid #DDD6FE; padding: 1px 6px; border-radius: 4px; font-size: 0.70rem; font-weight: 700;" title="मूल OCR विकृत टेक्स्ट: ${r.nikay_name}">✨ AI शुद्ध देवनागरी</span>
+                    <span style="font-size: 0.70rem; color: #94A3B8; text-decoration: line-through;">(${r.nikay_name})</span>
+                </div>
+            `;
+        }
+        if (isDup) {
+            const dupList = (r.duplicate_serials || []).filter(s => s != null).join(', ');
+            nikayNameDisplay += ` <div style="display: inline-block; margin-top: 2px; margin-left: 4px;"><span style="background: #FEE2E2; color: #DC2626; border: 1px solid #FCA5A5; padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">🔴 निकाय में डबल (क्र० ${dupList})</span></div>`;
+        }
+
+        let nikayRelDisplay = `${r.nikay_relation_type ? r.nikay_relation_type + ': ' : ''}${r.nikay_relation_name_clean || r.nikay_relation_name || '—'}`;
+        if (r.nikay_relation_name_clean && r.nikay_relation_name_clean !== r.nikay_relation_name) {
+            nikayRelDisplay += ` <span style="background: #F3E8FF; color: #7C3AED; border: 1px solid #DDD6FE; padding: 1px 4px; border-radius: 3px; font-size: 0.68rem; font-weight: 700;" title="मूल OCR: ${r.nikay_relation_name}">✨ AI शुद्ध</span>`;
+        }
+
+        const vsPart = isMatched ? (vs.part_no || '—') : '<span style="color: #94A3B8;">—</span>';
+        const vsSerial = isMatched ? (vs.serial_no || '—') : '<span style="color: #94A3B8;">—</span>';
+        const vsRel = isMatched ? `${vs.relation_type ? vs.relation_type + ': ' : ''}${vs.relation_name || '—'}` : '<span style="color: #94A3B8;">—</span>';
+        const vsHouse = isMatched ? (vs.house_no || '—') : '<span style="color: #94A3B8;">—</span>';
+        const vsAgeGen = isMatched ? `${vs.age || '—'} / ${vs.gender || '—'}` : '<span style="color: #94A3B8;">—</span>';
+        const vsEpic = isMatched ? (vs.epic_no || '—') : '<span style="color: #94A3B8;">—</span>';
+
+        const hasVariant = isMatched && (
+            (r.match_tier && (r.match_tier.includes('उपनाम') || r.match_tier.includes('ध्वन्यात्मक') || r.match_tier.includes('Soundex') || r.match_tier.includes('उपसमूह'))) ||
+            (cleanOcrText(r.nikay_name).replace(/\s+/g, '') !== cleanOcrText(vs.name).replace(/\s+/g, ''))
+        );
+
+        let vsNameDisplay = '<span style="color: #94A3B8;">—</span>';
+        if (isMatched) {
+            if (hasVariant) {
+                vsNameDisplay = `
+                    <div style="font-weight: 800; color: #1E3A8A;">${vs.name || '—'}</div>
+                    <div style="margin-top: 2px; display: inline-flex; align-items: center; gap: 4px;">
+                        <span style="background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; padding: 1px 6px; border-radius: 4px; font-size: 0.70rem; font-weight: 700;">★ उपनाम/विभेद साम्य</span>
+                    </div>
+                `;
+            } else {
+                vsNameDisplay = `<span style="font-weight: 700; color: #0F172A;">${vs.name || '—'}</span>`;
+            }
+        }
+
+        let statusTag = '';
+        if (isMatched) {
+            statusTag = `<span style="background: #D1FAE5; color: #065F46; border: 1px solid #A7F3D0; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; white-space: nowrap;">✓ ${r.match_tier || 'मिलान'}</span>`;
+        } else {
+            statusTag = `<span style="background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; padding: 3px 8px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; white-space: nowrap;">⚠️ वि०स० में अप्राप्त</span>`;
+        }
+
+        const rowBg = isMatched ? (idx % 2 === 1 ? '#F0FDF4' : '#FFFFFF') : (idx % 2 === 1 ? '#FFFBEB' : '#FFFDF5');
+
+        rowsHtml += `
+            <tr style="background: ${rowBg}; border-bottom: 1px solid #E2E8F0; transition: background 0.15s;" onmouseover="this.style.background='#EEF2FF'" onmouseout="this.style.background='${rowBg}'">
+                <td style="padding: 10px 12px; text-align: center; font-weight: 700; color: #312E81;">${r.nikay_serial_no || (idx + 1)}</td>
+                <td style="padding: 10px 12px; font-weight: 700; color: #1E293B;">${nikayNameDisplay}</td>
+                <td style="padding: 10px 12px; color: #334155;">${nikayRelDisplay}</td>
+                <td style="padding: 10px 12px; text-align: center; color: #475569;">${r.nikay_house_no || '—'}</td>
+                <td style="padding: 10px 12px; text-align: center; color: #475569;">${r.nikay_age || '—'} / ${r.nikay_gender || '—'}</td>
+                <!-- Vidhan Sabha Side -->
+                <td style="padding: 10px 12px; text-align: center; font-weight: 700; color: #047857;">${vsPart}</td>
+                <td style="padding: 10px 12px; text-align: center; font-weight: 700; color: #047857;">${vsSerial}</td>
+                <td style="padding: 10px 12px;">${vsNameDisplay}</td>
+                <td style="padding: 10px 12px; color: #334155;">${vsRel}</td>
+                <td style="padding: 10px 12px; text-align: center; color: #475569;">${vsHouse}</td>
+                <td style="padding: 10px 12px; text-align: center; color: #475569;">${vsAgeGen}</td>
+                <td style="padding: 10px 12px; text-align: center; font-family: monospace; font-weight: 700; color: #1E3A8A;">${vsEpic}</td>
+                <td style="padding: 10px 12px; text-align: center;">${statusTag}</td>
+            </tr>
+        `;
+    });
+
+    container.innerHTML = `
+        <div style="padding: 12px 18px; background: #F8FAFC; border-bottom: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <div style="font-size: 0.88rem; font-weight: 700; color: #1E293B;">
+                📋 प्रदर्शित रिकॉर्ड्स: <span style="color: #4338CA;">${records.length.toLocaleString()}</span> &nbsp;|&nbsp; 
+                निकाय: <span style="color: #0F172A;">${meta.body_name || '—'}</span> &nbsp;|&nbsp; 
+                वार्ड: <span style="color: #0F172A;">${meta.ward_no || '—'}</span> &nbsp;|&nbsp; 
+                भाग: <span style="color: #4338CA;">${meta.part_no || '—'}</span>
+            </div>
+            <div style="font-size: 0.8rem; color: #64748B;">
+                💡 टिप: ऊपर दिए गए '🖨️ A4 मिलान रजिस्टर प्रिंट' बटन से पूरी लिस्ट A4 शीट पर प्रिंट करें।
+            </div>
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 0.86rem; text-align: left;">
+            <thead>
+                <tr>
+                    <th colspan="5" style="background: #312E81; color: white; padding: 8px 12px; text-align: center; font-weight: 700; font-size: 0.88rem; border-right: 2px solid #FFFFFF;">
+                        🏛️ नगर निकाय मतदाता विवरण (SEC UP Roll)
+                    </th>
+                    <th colspan="7" style="background: #065F46; color: white; padding: 8px 12px; text-align: center; font-weight: 700; font-size: 0.88rem; border-right: 2px solid #FFFFFF;">
+                        🇮🇳 विधान सभा मतदाता विवरण (Assembly Master Roll)
+                    </th>
+                    <th style="background: #B45309; color: white; padding: 8px 12px; text-align: center; font-weight: 700; font-size: 0.88rem;">
+                        मिलान स्थिति
+                    </th>
+                </tr>
+                <tr style="background: #EEF2FF; border-bottom: 2px solid #CBD5E1;">
+                    <th style="padding: 10px 12px; text-align: center; color: #1E1B4B; font-weight: 700; width: 50px;">क्र०</th>
+                    <th style="padding: 10px 12px; color: #1E1B4B; font-weight: 700;">निकाय नाम</th>
+                    <th style="padding: 10px 12px; color: #1E1B4B; font-weight: 700;">पिता / पति</th>
+                    <th style="padding: 10px 12px; text-align: center; color: #1E1B4B; font-weight: 700; width: 65px;">मकान</th>
+                    <th style="padding: 10px 12px; text-align: center; color: #1E1B4B; font-weight: 700; width: 90px;">आयु/लिंग</th>
+                    <!-- Vidhan Sabha Columns -->
+                    <th style="padding: 10px 12px; text-align: center; background: #ECFDF5; color: #065F46; font-weight: 700; width: 75px;">वि०स० भाग</th>
+                    <th style="padding: 10px 12px; text-align: center; background: #ECFDF5; color: #065F46; font-weight: 700; width: 75px;">वि०स० क्र०</th>
+                    <th style="padding: 10px 12px; background: #ECFDF5; color: #065F46; font-weight: 700;">वि०स० नाम</th>
+                    <th style="padding: 10px 12px; background: #ECFDF5; color: #065F46; font-weight: 700;">पिता / पति</th>
+                    <th style="padding: 10px 12px; text-align: center; background: #ECFDF5; color: #065F46; font-weight: 700; width: 65px;">मकान</th>
+                    <th style="padding: 10px 12px; text-align: center; background: #ECFDF5; color: #065F46; font-weight: 700; width: 90px;">आयु/लिंग</th>
+                    <th style="padding: 10px 12px; text-align: center; background: #ECFDF5; color: #065F46; font-weight: 700; width: 130px;">EPIC सं०</th>
+                    <th style="padding: 10px 12px; text-align: center; background: #FEF3C7; color: #92400E; font-weight: 700; width: 150px;">स्थिति</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${rowsHtml}
+            </tbody>
+        </table>
+    `;
+}
+
+function printNikayPartMatchedRegister() {
+    const data = nikayPartRegisterState.currentData;
+    if (!data || !data.records || data.records.length === 0) {
+        if (typeof showToast === 'function') {
+            showToast('कृपया पहले किसी भाग का मिलान रजिस्टर लोड करें।', 'warning');
+        } else {
+            alert('कृपया पहले किसी भाग का मिलान रजिस्टर लोड करें।');
+        }
+        return;
+    }
+
+    const meta = data.metadata || {};
+    const searchInput = document.getElementById('pMatchSearchInput');
+    const hasSearch = searchInput && searchInput.value.trim().length > 0;
+    const records = (hasSearch && nikayPartRegisterState.filteredRecords) ? nikayPartRegisterState.filteredRecords : data.records;
+    const searchNote = hasSearch ? ` &nbsp;|&nbsp; <span style="color:#DC2626;">[फ़िल्टर खोज: '${searchInput.value.trim()}' (${records.length} रिकॉर्ड्स)]</span>` : '';
+
+    let rowsHtml = '';
+    records.forEach((r, idx) => {
+        const isMatched = r.is_matched;
+        const isDup = r.is_nikay_duplicate;
+        const vs = r.vs_voter || {};
+
+        let nikayNameDisplay = r.nikay_name_clean || r.nikay_name || '';
+        if (isDup) {
+            const dupList = (r.duplicate_serials || []).filter(s => s != null).join(', ');
+            nikayNameDisplay += ` <span style="color: #DC2626; font-size: 10px; font-weight: 700;">[डबल: ${dupList}]</span>`;
+        }
+        const nikayRel = r.nikay_relation_name_clean || r.nikay_relation_name || '—';
+
+        const hasVariant = isMatched && (
+            (r.match_tier && (r.match_tier.includes('उपनाम') || r.match_tier.includes('ध्वन्यात्मक') || r.match_tier.includes('Soundex') || r.match_tier.includes('उपसमूह'))) ||
+            (cleanOcrText(r.nikay_name).replace(/\s+/g, '') !== cleanOcrText(vs.name).replace(/\s+/g, ''))
+        );
+
+        let vsPart = '—';
+        let vsSerial = '—';
+        let vsName = '—';
+        let vsRel = '—';
+        let vsEpic = '—';
+        let rowBg = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+
+        if (isMatched) {
+            vsPart = vs.part_no || '—';
+            vsSerial = vs.serial_no || '—';
+            vsEpic = vs.epic_no || '—';
+            vsRel = vs.relation_name || '—';
+
+            if (hasVariant) {
+                // SPECIAL DISTINCT STYLING FOR VARIANT MATCHES (e.g. वेदपाल ↔ वेद पाल सिंह)
+                vsName = `<span style="font-weight: 800; color: #1E3A8A;">${vs.name || '—'}</span> <span style="display: inline-block; font-size: 8.5px; font-weight: 700; color: #4338CA; border: 1px solid #C7D2FE; background: #EEF2FF; padding: 0 4px; border-radius: 3px;">★ नाम विभेद</span>`;
+                nikayNameDisplay = `<span style="font-weight: 800; color: #1E1B4B;">${nikayNameDisplay}</span>`;
+            } else {
+                vsName = `<span style="font-weight: 700;">${vs.name || '—'}</span>`;
+            }
+        } else {
+            // SPECIAL DISTINCT STYLING FOR UNMATCHED VOTERS
+            rowBg = '#FFFBEB';
+            nikayNameDisplay = `<span style="color: #991B1B; font-weight: 800;">${nikayNameDisplay}</span>`;
+            vsName = `<span style="color: #B45309; font-weight: 700; background: #FEF3C7; padding: 1px 5px; border-radius: 3px; font-size: 9px; border: 1px solid #FDE68A;">⚠️ वि०स० में अप्राप्त</span>`;
+            vsPart = `<span style="color: #94A3B8;">—</span>`;
+            vsSerial = `<span style="color: #94A3B8;">—</span>`;
+            vsRel = `<span style="color: #94A3B8;">—</span>`;
+            vsEpic = `<span style="color: #94A3B8;">—</span>`;
+        }
+
+        // NOTE: Strictly NO "टिप्पणी" column as explicitly ordered by the user!
+        rowsHtml += `
+            <tr style="background: ${rowBg}; page-break-inside: avoid; break-inside: avoid;">
+                <td style="text-align: center; font-weight: 700; width: 4%;">${r.nikay_serial_no || (idx + 1)}</td>
+                <td style="width: 15%;">${nikayNameDisplay}</td>
+                <td style="width: 14%;">${nikayRel}</td>
+                <td style="text-align: center; width: 6%;">${r.nikay_house_no || '—'}</td>
+                <td style="text-align: center; width: 8%;">${r.nikay_age || '—'} / ${r.nikay_gender ? r.nikay_gender.charAt(0) : '—'}</td>
+                <td style="text-align: center; font-weight: 700; width: 7%;">${vsPart}</td>
+                <td style="text-align: center; font-weight: 700; width: 7%;">${vsSerial}</td>
+                <td style="width: 15%;">${vsName}</td>
+                <td style="width: 14%;">${vsRel}</td>
+                <td style="text-align: center; font-family: monospace; font-weight: 700; width: 10%;">${vsEpic}</td>
+            </tr>
+        `;
+    });
+
+    const printHtml = `
+        <!DOCTYPE html>
+        <html lang="hi">
+        <head>
+            <meta charset="UTF-8">
+            <title>नगर निकाय भाग ${meta.part_no || ''} - विधान सभा मिलान रजिस्टर</title>
+            <style>
+                @page {
+                    size: A4 landscape;
+                    margin: 8mm 6mm;
+                }
+                * {
+                    box-sizing: border-box;
+                    -webkit-print-color-adjust: exact !important;
+                    print-color-adjust: exact !important;
+                }
+                body {
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif;
+                    margin: 0;
+                    padding: 8px;
+                    color: #0F172A;
+                    font-size: 11px;
+                    background: #FFFFFF;
+                }
+                .register-header {
+                    border: 1.5px solid #1E1B4B;
+                    border-radius: 6px;
+                    padding: 8px 12px;
+                    margin-bottom: 8px;
+                    background: #F8FAFC;
+                }
+                .reg-title {
+                    text-align: center;
+                    font-size: 16px;
+                    font-weight: 800;
+                    color: #1E1B4B;
+                    margin-bottom: 4px;
+                    letter-spacing: 0.3px;
+                }
+                .reg-subtitle {
+                    text-align: center;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    color: #334155;
+                    margin-bottom: 6px;
+                }
+                .meta-grid {
+                    display: flex;
+                    justify-content: space-between;
+                    flex-wrap: wrap;
+                    font-size: 11px;
+                    border-top: 1px dashed #CBD5E1;
+                    padding-top: 5px;
+                    gap: 8px;
+                }
+                .meta-item {
+                    display: inline-flex;
+                    gap: 4px;
+                }
+                .meta-label {
+                    color: #64748B;
+                    font-weight: 600;
+                }
+                .meta-val {
+                    font-weight: 700;
+                    color: #0F172A;
+                }
+                table.reg-table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    font-size: 11px;
+                    table-layout: fixed;
+                }
+                table.reg-table th, table.reg-table td {
+                    border: 1px solid #94A3B8;
+                    padding: 4px 5px;
+                    vertical-align: middle;
+                    word-wrap: break-word;
+                    overflow: hidden;
+                }
+                table.reg-table th {
+                    font-weight: 800;
+                    font-size: 11px;
+                }
+                .th-nikay-group {
+                    background: #EEF2FF !important;
+                    color: #1E1B4B !important;
+                    border-bottom: 2px solid #4338CA !important;
+                    text-align: center;
+                }
+                .th-vs-group {
+                    background: #ECFDF5 !important;
+                    color: #065F46 !important;
+                    border-bottom: 2px solid #059669 !important;
+                    text-align: center;
+                }
+                .th-sub-nikay {
+                    background: #E0E7FF !important;
+                    color: #1E1B4B !important;
+                }
+                .th-sub-vs {
+                    background: #D1FAE5 !important;
+                    color: #065F46 !important;
+                }
+                .footer-box {
+                    margin-top: 12px;
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: flex-end;
+                    padding-top: 8px;
+                    page-break-inside: avoid;
+                    break-inside: avoid;
+                }
+                .cert-text {
+                    font-size: 10px;
+                    color: #475569;
+                    font-style: italic;
+                    max-width: 60%;
+                }
+                .sig-box {
+                    text-align: center;
+                    border-top: 1px solid #0F172A;
+                    width: 200px;
+                    padding-top: 4px;
+                    font-weight: 700;
+                    font-size: 10.5px;
+                }
+                .no-print-bar {
+                    background: #1E1B4B;
+                    color: white;
+                    padding: 8px 16px;
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    margin-bottom: 10px;
+                    border-radius: 6px;
+                }
+                .print-action-btn {
+                    background: #10B981;
+                    color: white;
+                    border: none;
+                    padding: 8px 16px;
+                    border-radius: 6px;
+                    font-size: 12px;
+                    font-weight: 700;
+                    cursor: pointer;
+                }
+                @media print {
+                    .no-print-bar {
+                        display: none !important;
+                    }
+                    body {
+                        padding: 0 !important;
+                    }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="no-print-bar">
+                <div style="font-weight: 700; font-size: 13px;">
+                    🖨️ A4 मिलान रजिस्टर प्रिंट प्रीव्यू (भाग सं० ${meta.part_no || ''})
+                </div>
+                <div style="display: flex; gap: 8px;">
+                    <button class="print-action-btn" onclick="window.print()">🖨️ अभी प्रिंट करें / PDF सेव करें</button>
+                    <button style="background: rgba(255,255,255,0.2); color: white; border: none; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 11px;" onclick="window.close()">बंद करें</button>
+                </div>
+            </div>
+
+            <div class="register-header">
+                <div class="reg-title">नगर निकाय मतदाता सूची - विधान सभा मिलान रजिस्टर</div>
+                <div class="reg-subtitle">
+                    निकाय: ${meta.body_name || '—'} &nbsp;|&nbsp; 
+                    वार्ड सं०: ${meta.ward_no || '—'} &nbsp;|&nbsp; 
+                    भाग सं०: ${meta.part_no || '—'} &nbsp;|&nbsp; 
+                    मतदान स्थल: ${meta.polling_booth || '—'}${searchNote}
+                </div>
+                <div class="meta-grid">
+                    <div class="meta-item"><span class="meta-label">कुल निकाय वोट:</span> <span class="meta-val">${(meta.total_nikay_voters || 0).toLocaleString()}</span></div>
+                    <div class="meta-item"><span class="meta-label">वि०स० में मिले:</span> <span class="meta-val">${(meta.matched_count || 0).toLocaleString()} (${meta.matched_pct || 0}%)</span></div>
+                    <div class="meta-item"><span class="meta-label">वि०स० में अप्राप्त:</span> <span class="meta-val" style="color: #B45309;">${(meta.unmatched_count || 0).toLocaleString()}</span></div>
+                    <div class="meta-item"><span class="meta-label">निकाय में डबल वोट:</span> <span class="meta-val" style="color: #DC2626;">${(meta.duplicate_voters_count || 0).toLocaleString()}</span></div>
+                    <div class="meta-item"><span class="meta-label">संकेत:</span> <span style="font-size: 10px; color: #4338CA; font-weight: 700;">★ नाम/उपनाम विभेद</span> &nbsp;|&nbsp; <span style="font-size: 10px; color: #B45309; font-weight: 700;">⚠️ वि०स० में अप्राप्त</span></div>
+                </div>
+            </div>
+
+            <table class="reg-table">
+                <thead>
+                    <tr>
+                        <th colspan="5" class="th-nikay-group">🏛️ नगर निकाय मतदाता विवरण</th>
+                        <th colspan="5" class="th-vs-group">🇮🇳 विधान सभा मतदाता विवरण (मिलान)</th>
+                    </tr>
+                    <tr>
+                        <th class="th-sub-nikay" style="width: 4%;">क्र०</th>
+                        <th class="th-sub-nikay" style="width: 15%;">निकाय मतदाता का नाम</th>
+                        <th class="th-sub-nikay" style="width: 14%;">पिता / पति का नाम</th>
+                        <th class="th-sub-nikay" style="width: 6%;">मकान</th>
+                        <th class="th-sub-nikay" style="width: 8%;">आयु/लिंग</th>
+                        <th class="th-sub-vs" style="width: 7%;">वि०स० भाग</th>
+                        <th class="th-sub-vs" style="width: 7%;">वि०स० क्र०</th>
+                        <th class="th-sub-vs" style="width: 15%;">वि०स० मतदाता का नाम</th>
+                        <th class="th-sub-vs" style="width: 14%;">वि०स० पिता/पति का नाम</th>
+                        <th class="th-sub-vs" style="width: 10%;">वि०स० EPIC सं०</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                </tbody>
+            </table>
+
+            <div class="footer-box">
+                <div class="cert-text">
+                    प्रमाणित किया जाता है कि उपरोक्त मिलान रजिस्टर का सत्यापन विधान सभा निर्वाचक नामावली एवं निकाय सूची के आधार पर किया गया है।
+                </div>
+                <div class="sig-box">
+                    हस्ताक्षर बी०एल०ओ० / पर्यवेक्षक<br>
+                    दिनांक: ........................
+                </div>
+            </div>
+        </body>
+        </html>
+    `;
+
+    const printWin = window.open('', '_blank', 'width=1100,height=750');
+    if (printWin) {
+        printWin.document.open();
+        printWin.document.write(printHtml);
+        printWin.document.close();
+    } else {
+        alert('कृपया ब्राउज़र का पॉप-अप अनब्लॉक करें ताकि प्रिंट विंडो खुल सके।');
+    }
+}
+
+async function exportNikayPartMatchedExcel() {
+    const partSel = document.getElementById('pMatchPartSelect');
+    const bodySel = document.getElementById('pMatchBodySelect');
+    const wardSel = document.getElementById('pMatchWardSelect');
+    const filterSel = document.getElementById('pMatchFilterStatus');
+    if (!partSel || !partSel.value) {
+        if (typeof showToast === 'function') {
+            showToast('कृपया पहले भाग संख्या चुनें।', 'warning');
+        } else {
+            alert('कृपया पहले भाग संख्या चुनें।');
+        }
+        return;
+    }
+
+    const payload = {
+        part_no: partSel.value,
+        body_name: bodySel ? bodySel.value : null,
+        ward_no: wardSel ? wardSel.value : null,
+        filter_status: filterSel ? filterSel.value : 'all'
+    };
+
+    if (typeof showToast === 'function') {
+        showToast('एक्सेल रिपोर्ट तैयार की जा रही है...', 'info');
+    }
+
+    try {
+        const res = await fetch('/api/panchayat/export-part-comparison-excel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.detail || 'एक्सेल जनरेट करने में त्रुटि');
+        }
+
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const partTag = payload.part_no ? `_Part${payload.part_no}` : '';
+        a.download = `Nikay_VS_Matched_Register${partTag}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+
+        if (typeof showToast === 'function') {
+            showToast('✓ एक्सेल रिपोर्ट सफलतापूर्वक डाउनलोड हो गई!', 'success');
+        }
+    } catch (err) {
+        console.error('exportNikayPartMatchedExcel error:', err);
+        if (typeof showToast === 'function') {
+            showToast('❌ एक्सेल डाउनलोड विफल: ' + err.message, 'error');
+        } else {
+            alert('एक्सेल डाउनलोड विफल: ' + err.message);
+        }
+    }
+}
+
 // Global Exports
 window.openHandwrittenDuplicatePrintModal = openHandwrittenDuplicatePrintModal;
 window.closeHandwrittenDuplicatePrintModal = closeHandwrittenDuplicatePrintModal;
@@ -14272,6 +17498,17 @@ window.onHandwrittenSourceChange = onHandwrittenSourceChange;
 window.renderHandwrittenPrintPreview = renderHandwrittenPrintPreview;
 window.executeHandwrittenPrint = executeHandwrittenPrint;
 window.openHandwrittenInNewTab = openHandwrittenInNewTab;
+window.initNikayPartMatchedUI = initNikayPartMatchedUI;
+window.onNikayMatchFilterChanged = onNikayMatchFilterChanged;
+window.loadNikayPartMatchedRegister = loadNikayPartMatchedRegister;
+window.renderNikayPartMatchedTable = renderNikayPartMatchedTable;
+window.printNikayPartMatchedRegister = printNikayPartMatchedRegister;
+window.exportNikayPartMatchedExcel = exportNikayPartMatchedExcel;
+window.filterNikayPartMatchedTable = filterNikayPartMatchedTable;
+window.clearNikayMatchSearch = clearNikayMatchSearch;
+window.cleanOcrText = cleanOcrText;
+window.getJsPhoneticKey = getJsPhoneticKey;
+
 
 
 

@@ -1,0 +1,1612 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>✍️ हस्तलिखित फ़ॉन्ट स्टूडियो (iPad / Tablet) | सुपर एडमिन</title>
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✍️</text></svg>">
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Kalam:wght@400;700&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #1E40AF;
+            --primary-dark: #1E3A8A;
+            --primary-light: #3B82F6;
+            --accent: #F59E0B;
+            --success: #10B981;
+            --danger: #EF4444;
+            --bg-page: #F1F5F9;
+            --card-bg: #FFFFFF;
+            --text-main: #0F172A;
+            --text-muted: #64748B;
+            --border-color: #E2E8F0;
+        }
+
+        *, *::before, *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        input, textarea {
+            -webkit-user-select: text !important;
+            user-select: text !important;
+        }
+
+        body {
+            font-family: 'Inter', 'Noto Sans Devanagari', sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+            overscroll-behavior: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        .canvas-container,
+        .phrase-canvas-container,
+        #drawingCanvas,
+        #phraseDrawingCanvas {
+            touch-action: none !important;
+            -webkit-touch-callout: none !important;
+            -webkit-user-select: none !important;
+            user-select: none !important;
+            -webkit-tap-highlight-color: transparent !important;
+            outline: none !important;
+        }
+
+        /* Dynamic Custom Font Preview Rule */
+        @font-face {
+            font-family: 'UserHandwritingPreview';
+            src: url('/api/font-studio/font.ttf') format('truetype');
+            font-weight: normal;
+            font-style: normal;
+        }
+
+        /* Top Header */
+        header {
+            background: linear-gradient(135deg, #1E3A8A 0%, #1E40AF 100%);
+            color: white;
+            padding: 14px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 4px 12px rgba(30, 58, 138, 0.25);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .header-title-box {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .header-icon {
+            font-size: 1.8rem;
+            background: rgba(255, 255, 255, 0.15);
+            padding: 6px 10px;
+            border-radius: 12px;
+        }
+
+        .header-title h1 {
+            font-size: 1.15rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+
+        .header-title p {
+            font-size: 0.76rem;
+            opacity: 0.85;
+        }
+
+        .header-badge {
+            background: rgba(245, 158, 11, 0.2);
+            border: 1px solid #F59E0B;
+            color: #FDE68A;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        /* Main Container: Full width single-column layout for iPad & Desktop */
+        .main-container {
+            flex: 1;
+            max-width: 1400px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 16px 20px 60px;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        /* Studio Card */
+        .card {
+            background: var(--card-bg);
+            border-radius: 16px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        /* Progress Bar */
+        .progress-box {
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 10px 14px;
+        }
+
+        .progress-info {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.82rem;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+
+        .progress-track {
+            height: 8px;
+            background: #E2E8F0;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #3B82F6, #10B981);
+            transition: width 0.3s ease;
+        }
+
+        /* Character Prompt Header */
+        .char-prompt-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: #F1F5F9;
+            border-radius: 12px;
+            padding: 8px 14px;
+        }
+
+        .char-display-target {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+        }
+
+        .big-char-target {
+            font-size: 2.4rem;
+            font-weight: 800;
+            color: var(--primary-dark);
+            line-height: 1;
+        }
+
+        .char-label-tag {
+            font-size: 0.88rem;
+            font-weight: 600;
+            color: #334155;
+        }
+
+        .category-pill {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 20px;
+            background: #E0E7FF;
+            color: #3730A3;
+        }
+
+        /* Mode Switcher Tabs */
+        .studio-mode-switcher {
+            display: flex;
+            gap: 6px;
+            background: #E2E8F0;
+            padding: 4px;
+            border-radius: 12px;
+            margin-bottom: 6px;
+        }
+
+        .mode-tab {
+            flex: 1;
+            padding: 9px 10px;
+            border-radius: 8px;
+            border: none;
+            font-size: 0.84rem;
+            font-weight: 700;
+            color: #475569;
+            background: transparent;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: all 0.15s ease;
+        }
+
+        .mode-tab.active {
+            background: #FFFFFF;
+            color: var(--primary-dark);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+        }
+
+        /* Canvas Wrapper (Enlarged for Comfortable Single Letter Editing) */
+        .canvas-container {
+            position: relative;
+            width: 100%;
+            max-width: 520px;
+            margin: 0 auto;
+            aspect-ratio: 1 / 1;
+            background: #FFFDF8;
+            border: 2.5px solid #CBD5E1;
+            border-radius: 16px;
+            box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.05), 0 8px 20px rgba(0, 0, 0, 0.04);
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* Realistic Ruled Notebook Page Canvas Container (Full Width & Multi-line for iPad) */
+        .phrase-canvas-container {
+            position: relative;
+            width: 100%;
+            min-height: 560px;
+            height: 580px;
+            margin: 0 auto;
+            background: #FFFDF8; /* Warm natural notebook paper */
+            border: 2.5px solid #CBD5E1;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06), inset 0 2px 6px rgba(0, 0, 0, 0.02);
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* Top Notebook Header Band */
+        .notebook-header-band {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 44px;
+            border-bottom: 2px solid #E11D48; /* Red divider line */
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px 0 86px;
+            background: #FFFBF2;
+            z-index: 3;
+            pointer-events: none;
+            font-family: 'Kalam', cursive, sans-serif;
+            font-size: 0.88rem;
+            color: #9F1239;
+            font-weight: 700;
+        }
+
+        /* Left Red Double Margin Line */
+        .notebook-left-margin {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 72px;
+            width: 5px;
+            border-left: 2px solid #E11D48;
+            border-right: 2px solid #E11D48;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* Multi-line Faint Blue Repeating Rules (5 Ruled Notebook Writing Rows of 105px each) */
+        .notebook-ruled-lines {
+            position: absolute;
+            top: 44px;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-image: 
+                /* Solid blue baseline at bottom of each 105px row */
+                repeating-linear-gradient(
+                    to bottom,
+                    transparent,
+                    transparent 103px,
+                    rgba(37, 99, 235, 0.38) 104px,
+                    rgba(37, 99, 235, 0.38) 105px
+                ),
+                /* Dashed faint red headline at 32px of each 105px row */
+                repeating-linear-gradient(
+                    to bottom,
+                    transparent,
+                    transparent 31px,
+                    rgba(239, 68, 68, 0.28) 32px,
+                    transparent 33px,
+                    transparent 105px
+                );
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        #phraseDrawingCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            cursor: crosshair;
+            z-index: 5;
+        }
+
+        .phrase-watermark {
+            position: absolute;
+            top: 44px;
+            left: 86px;
+            right: 20px;
+            bottom: 0;
+            display: block;
+            font-family: 'Kalam', cursive;
+            font-size: 2.6rem;
+            line-height: 105px; /* Matches 105px ruled rows */
+            color: rgba(30, 41, 59, 0.14);
+            user-select: none;
+            pointer-events: none;
+            z-index: 1;
+            white-space: normal; /* Enables natural multi-line wrapping */
+            word-break: break-word;
+            padding: 0;
+            margin: 0;
+        }
+
+        .phrase-guides {
+            position: absolute;
+            top: 44px;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        /* Stylus & Palm Rejection Control Bar */
+        .input-mode-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 8px 12px;
+        }
+
+        .input-mode-btn-group {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .btn-input-mode {
+            padding: 6px 11px;
+            border-radius: 8px;
+            border: 1.5px solid var(--border-color);
+            background: white;
+            color: #475569;
+            font-size: 0.76rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-input-mode.active {
+            background: #1E40AF;
+            color: white;
+            border-color: #1E40AF;
+            box-shadow: 0 2px 6px rgba(30, 64, 175, 0.25);
+        }
+
+        .pointer-status-pill {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 20px;
+            background: #DCFCE7;
+            color: #15803D;
+            border: 1px solid #86EFAC;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        /* Palm Rest Guard Overlay (Safe physical zone for resting palm) */
+        .palm-rest-guard {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 150px;
+            background: rgba(241, 245, 249, 0.85);
+            backdrop-filter: blur(6px);
+            border-top: 2.5px dashed #3B82F6;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: ns-resize;
+            user-select: none;
+            touch-action: none;
+            box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.06);
+        }
+
+        .palm-rest-handle {
+            width: 70px;
+            height: 6px;
+            background: #3B82F6;
+            border-radius: 4px;
+            margin-bottom: 6px;
+            cursor: ns-resize;
+        }
+
+        .palm-rest-text {
+            font-size: 0.78rem;
+            font-weight: 800;
+            color: #1E40AF;
+            pointer-events: none;
+            text-align: center;
+            padding: 0 16px;
+        }
+
+        .boldness-control-box {
+            background: #F8FAFC;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .boldness-btn-group {
+            display: flex;
+            gap: 6px;
+        }
+
+        .btn-boldness {
+            flex: 1;
+            padding: 7px 10px;
+            border-radius: 8px;
+            border: 1.5px solid var(--border-color);
+            background: white;
+            color: #475569;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-boldness.active {
+            background: #1E40AF;
+            color: white;
+            border-color: #1E40AF;
+            box-shadow: 0 2px 6px rgba(30, 64, 175, 0.25);
+        }
+
+        .btn-tool.active-tool {
+            background: #1E40AF !important;
+            color: #FFFFFF !important;
+            border-color: #1E40AF !important;
+            box-shadow: 0 2px 8px rgba(30, 64, 175, 0.3) !important;
+        }
+
+        .phrase-tip-card {
+            background: #EFF6FF;
+            border: 1.5px solid #BFDBFE;
+            border-radius: 12px;
+            padding: 10px 14px;
+            font-size: 0.8rem;
+            color: #1E40AF;
+            line-height: 1.5;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        /* Matra Reference Consonant Helper Overlay */
+        .matra-reference-guide {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        .matra-ref-letter {
+            font-family: 'Kalam', cursive;
+            font-size: 13rem;
+            color: rgba(148, 163, 184, 0.22);
+            line-height: 1;
+        }
+
+        .matra-ref-instruction {
+            position: absolute;
+            padding: 4px 10px;
+            border-radius: 8px;
+            font-size: 0.76rem;
+            font-weight: 800;
+            background: rgba(37, 99, 235, 0.9);
+            color: white;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+        }
+
+        /* Local AI Feedback Card */
+        .ai-feedback-box {
+            background: #F0FDF4;
+            border: 1.5px solid #86EFAC;
+            border-radius: 12px;
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .ai-feedback-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .ai-feedback-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.72rem;
+            font-weight: 800;
+            color: #15803D;
+            background: #DCFCE7;
+            padding: 3px 8px;
+            border-radius: 12px;
+        }
+
+        #drawingCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            cursor: crosshair;
+            z-index: 5;
+        }
+
+        /* Canvas Guide Lines Overlay */
+        .canvas-guides {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 2;
+        }
+
+        .guide-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            border-bottom-width: 1.5px;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            padding-right: 8px;
+            font-size: 0.65rem;
+            font-weight: 700;
+        }
+
+        /* Top headline / शिरोरेखा at 21.5% (Y=110/512) */
+        .guide-headline {
+            top: 21.5%;
+            border-bottom: 1.5px dashed #EF4444;
+            color: #EF4444;
+        }
+
+        /* Mean line at 48.8% */
+        .guide-meanline {
+            top: 48.8%;
+            border-bottom: 1px dotted #94A3B8;
+            color: #94A3B8;
+        }
+
+        /* Baseline at 76.2% (Y=390/512) */
+        .guide-baseline {
+            top: 76.2%;
+            border-bottom: 2px solid #2563EB;
+            color: #2563EB;
+        }
+
+        /* Margins */
+        .guide-left {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 15.6%;
+            border-right: 1px dashed #CBD5E1;
+        }
+
+        .guide-right {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            right: 15.6%;
+            border-left: 1px dashed #CBD5E1;
+        }
+
+        /* Watermark Background */
+        .canvas-watermark {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Kalam', cursive;
+            font-size: 14rem;
+            color: rgba(30, 41, 59, 0.08);
+            user-select: none;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* Canvas Controls Bar */
+        .canvas-actions {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .btn-tool {
+            flex: 1;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1.5px solid var(--border-color);
+            background: #FFFFFF;
+            color: #334155;
+            font-size: 0.84rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: all 0.15s ease;
+        }
+
+        .btn-tool:active {
+            transform: scale(0.97);
+            background: #F1F5F9;
+        }
+
+        .btn-tool.primary {
+            background: var(--primary);
+            color: white;
+            border-color: var(--primary);
+        }
+
+        .btn-tool.primary:active {
+            background: var(--primary-dark);
+        }
+
+        .btn-tool.success {
+            background: var(--success);
+            color: white;
+            border-color: var(--success);
+        }
+
+        .btn-tool.danger {
+            color: var(--danger);
+            border-color: #FECACA;
+            background: #FEF2F2;
+        }
+
+        /* Navigation Arrows */
+        .nav-arrows-bar {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .btn-nav {
+            padding: 12px 16px;
+            border-radius: 12px;
+            border: none;
+            font-size: 0.95rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+            transition: all 0.15s ease;
+        }
+
+        .btn-nav-prev {
+            background: #E2E8F0;
+            color: #1E293B;
+        }
+
+        .btn-nav-next {
+            background: linear-gradient(135deg, #1E40AF 0%, #1D4ED8 100%);
+            color: white;
+        }
+
+        .btn-nav:active {
+            transform: scale(0.98);
+        }
+
+        /* Category Filter Tabs */
+        .category-tabs {
+            display: flex;
+            overflow-x: auto;
+            gap: 6px;
+            padding-bottom: 4px;
+            scrollbar-width: none;
+        }
+
+        .category-tabs::-webkit-scrollbar {
+            display: none;
+        }
+
+        .tab-btn {
+            white-space: nowrap;
+            padding: 6px 12px;
+            border-radius: 20px;
+            border: 1px solid var(--border-color);
+            background: #FFFFFF;
+            color: var(--text-muted);
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .tab-btn.active {
+            background: var(--primary);
+            color: white;
+            border-color: var(--primary);
+        }
+
+        /* Character Grid / Carousel */
+        .char-grid-wrapper {
+            max-height: 180px;
+            overflow-y: auto;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 8px;
+            background: #F8FAFC;
+        }
+
+        /* Gemini 2.0 Flash Multimodal Vision Card */
+        .gemini-ai-card {
+            background: linear-gradient(135deg, #EEF2FF 0%, #F5F3FF 100%);
+            border: 1.5px solid #C7D2FE;
+            border-radius: 12px;
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .gemini-ai-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .ai-status-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 20px;
+            background: #E0E7FF;
+            color: #3730A3;
+        }
+
+        .ai-status-badge.active {
+            background: #DCFCE7;
+            color: #166534;
+        }
+
+        .btn-sm-toggle {
+            font-size: 0.74rem;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 8px;
+            border: 1px solid #C7D2FE;
+            background: white;
+            color: #4338CA;
+            cursor: pointer;
+        }
+
+        .gemini-key-drawer {
+            border-top: 1px dashed #C7D2FE;
+            padding-top: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .gemini-input {
+            flex: 1;
+            height: 34px;
+            border-radius: 8px;
+            border: 1.5px solid #CBD5E1;
+            padding: 0 10px;
+            font-size: 0.82rem;
+            outline: none;
+        }
+
+        .btn-save-key {
+            padding: 0 12px;
+            height: 34px;
+            border-radius: 8px;
+            border: none;
+            background: #4F46E5;
+            color: white;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .btn-clear-key {
+            padding: 0 10px;
+            height: 34px;
+            border-radius: 8px;
+            border: 1px solid #CBD5E1;
+            background: #F8FAFC;
+            color: #64748B;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .char-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+            gap: 6px;
+        }
+
+        .char-cell {
+            aspect-ratio: 1;
+            background: white;
+            border: 1.5px solid #CBD5E1;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            font-weight: 700;
+            cursor: pointer;
+            position: relative;
+            transition: all 0.1s ease;
+        }
+
+        .char-cell.active {
+            border-color: var(--primary);
+            background: #EFF6FF;
+            color: var(--primary);
+            box-shadow: 0 0 0 2px var(--primary-light);
+        }
+
+        .char-cell.drawn {
+            border-color: #86EFAC;
+            background: #F0FDF4;
+        }
+
+        .drawn-badge {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--success);
+        }
+
+        /* Live Preview / Sandbox Area (Placed Below Full-Width Canvas in Responsive Grid) */
+        .preview-section {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 20px;
+            width: 100%;
+        }
+
+        @media (min-width: 880px) {
+            .preview-section {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        @media (min-width: 1220px) {
+            .preview-section {
+                grid-template-columns: 1.15fr 1fr 1fr;
+            }
+        }
+
+        /* Actions Toolbar Box */
+        .action-card {
+            background: white;
+            border-radius: 16px;
+            border: 1px solid var(--border-color);
+            padding: 16px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .action-btn-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .big-action-btn {
+            padding: 12px 14px;
+            border-radius: 12px;
+            border: none;
+            font-size: 0.88rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            text-align: center;
+            transition: all 0.15s ease;
+        }
+
+        .btn-compile {
+            background: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+            color: white;
+            box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3);
+        }
+
+        .btn-activate {
+            background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+            color: white;
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+        }
+
+        .btn-download {
+            background: #FFFFFF;
+            border: 1.5px solid var(--border-color);
+            color: #334155;
+        }
+
+        .btn-install {
+            background: #1E293B;
+            color: white;
+        }
+
+        .big-action-btn:active {
+            transform: scale(0.98);
+        }
+
+        /* Sandbox Box */
+        .sandbox-box {
+            background: white;
+            border-radius: 16px;
+            border: 1px solid var(--border-color);
+            padding: 16px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .sandbox-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .sandbox-title {
+            font-size: 0.95rem;
+            font-weight: 800;
+            color: #1E293B;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .sample-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .chip-btn {
+            padding: 4px 10px;
+            border-radius: 12px;
+            border: 1px solid #CBD5E1;
+            background: #F8FAFC;
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: #475569;
+            cursor: pointer;
+        }
+
+        .chip-btn:active {
+            background: #E2E8F0;
+        }
+
+        .sandbox-input {
+            width: 100%;
+            height: 40px;
+            border-radius: 10px;
+            border: 1.5px solid var(--border-color);
+            padding: 0 12px;
+            font-size: 0.92rem;
+            outline: none;
+        }
+
+        .sandbox-input:focus {
+            border-color: var(--primary);
+        }
+
+        /* Handwritten Render Card */
+        .handwritten-preview-card {
+            background: #FFFDF9;
+            border: 1px solid #FDE68A;
+            border-radius: 12px;
+            padding: 16px;
+            min-height: 80px;
+            display: flex;
+            align-items: center;
+            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.02);
+        }
+
+        .handwritten-render-text {
+            font-family: 'UserHandwritingPreview', 'Kalam', cursive;
+            font-size: 1.85rem;
+            color: #1E3A8A;
+            line-height: 1.6;
+            word-break: break-word;
+        }
+
+        /* Mockup Voter Slip */
+        .mockup-slip-card {
+            background: #FFFFFF;
+            border: 1.5px solid #CBD5E1;
+            border-radius: 12px;
+            padding: 16px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .mockup-header {
+            border-bottom: 2px solid #1E3A8A;
+            padding-bottom: 6px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .mockup-header h3 {
+            font-size: 0.88rem;
+            font-weight: 800;
+            color: #1E3A8A;
+        }
+
+        .mockup-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.82rem;
+        }
+
+        .mockup-table td {
+            padding: 5px 8px;
+            border: 1px solid #E2E8F0;
+        }
+
+        .mockup-table .lbl {
+            font-weight: 700;
+            color: #475569;
+            width: 32%;
+            background: #F8FAFC;
+        }
+
+        .mockup-table .handwritten-val {
+            font-family: 'UserHandwritingPreview', 'Kalam', cursive;
+            font-size: 1.35rem;
+            color: #1E3A8A;
+            font-weight: 600;
+        }
+
+        /* Toast notifications */
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            background: #1E293B;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 30px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+            z-index: 9999;
+            transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .toast.show {
+            transform: translateX(-50%) translateY(0);
+        }
+
+        /* Loading Spinner */
+        .spinner {
+            width: 18px;
+            height: 18px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Header -->
+    <header>
+        <div class="header-title-box">
+            <span class="header-icon">✍️</span>
+            <div class="header-title">
+                <h1>हस्तलिखित फ़ॉन्ट स्टूडियो (iPad & Apple Pencil)</h1>
+                <p>मतदाता सूची प्रिंटआउट हेतु आपकी असली व्यक्तिगत हस्तलिपि</p>
+            </div>
+        </div>
+        <div class="header-badge">
+            <span>👑</span>
+            <span>सुपर एडमिन केवल</span>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <div class="main-container">
+
+        <!-- LEFT COLUMN: Drawing Canvas & Character Selector -->
+        <div class="card">
+
+            <!-- Mode Switcher Tabs -->
+            <div class="studio-mode-switcher">
+                <button type="button" class="mode-tab active" id="tabModePhrases" onclick="switchStudioMode('phrases')">
+                    📖 नोटबुक वाक्य अभ्यास (15 वाक्य) ⭐
+                </button>
+                <button type="button" class="mode-tab" id="tabModeGlyphs" onclick="switchStudioMode('glyphs')">
+                    🔤 एकल वर्ण संपादन (152 अक्षर)
+                </button>
+            </div>
+
+            <!-- Helpful Guidance Banner -->
+            <div class="phrase-tip-card">
+                <span style="font-size: 1.3rem;">💡</span>
+                <div>
+                    <strong>श्रेष्ठ व प्राकृतिक लिखावट हेतु:</strong> वाक्य अभ्यास में मतदाता पंक्तियाँ लिखें। बड़ा नोटबुक कैनवास व <strong>रबर (Eraser)</strong> टूल उपलब्ध है। AI आपकी निरंतर शिरोरेखा और लिखावट की लय को सीखकर उत्तम फ़ॉन्ट तैयार करता है।
+                </div>
+            </div>
+
+            <!-- SECTION 1: Single Glyph Mode -->
+            <div id="sectionGlyphMode" style="display: flex; flex-direction: column; gap: 12px;">
+
+                <!-- Progress Bar -->
+                <div class="progress-box">
+                    <div class="progress-info">
+                        <span id="progressText">0 / 114 वर्ण तैयार</span>
+                        <span id="progressPercent">0%</span>
+                    </div>
+                    <div class="progress-track">
+                        <div class="progress-fill" id="progressFill"></div>
+                    </div>
+                </div>
+
+                <!-- Current Character Header -->
+                <div class="char-prompt-bar">
+                    <div class="char-display-target">
+                        <div class="big-char-target" id="currentCharDisplay">क</div>
+                        <div>
+                            <div class="char-label-tag" id="currentCharLabel">क (व्यंजन)</div>
+                            <div style="font-size: 0.72rem; color: #64748B;" id="drawnStatusText">अभी तक नहीं बनाया गया</div>
+                        </div>
+                    </div>
+                    <div class="category-pill" id="currentCategoryPill">व्यंजन</div>
+                </div>
+
+                <!-- iPad Canvas with Guideline Overlay -->
+                <div class="canvas-container">
+                    <!-- Reference Watermark -->
+                    <div class="canvas-watermark" id="canvasWatermark">क</div>
+
+                    <!-- Matra Consonant Alignment Guide (Visible only when drawing matras) -->
+                    <div class="matra-reference-guide" id="matraRefGuide" style="display: none;">
+                        <div class="matra-ref-letter">क</div>
+                        <div class="matra-ref-instruction" id="matraRefInstruction">⬆️ मात्रा को 'क' के ऊपर बनाएं</div>
+                    </div>
+
+                    <!-- Guidelines Overlay -->
+                    <div class="canvas-guides">
+                        <div class="guide-left"></div>
+                        <div class="guide-right"></div>
+                        <div class="guide-line guide-headline">शिरोरेखा (शीर्ष)</div>
+                        <div class="guide-line guide-meanline">मध्य रेखा</div>
+                        <div class="guide-line guide-baseline">आधार रेखा (Baseline)</div>
+                    </div>
+
+                    <!-- Drawing Canvas -->
+                    <canvas id="drawingCanvas" width="512" height="512"></canvas>
+                </div>
+
+                <!-- Canvas Tool Buttons -->
+                <div class="canvas-actions">
+                    <button type="button" class="btn-tool active-tool" id="btnGlyphPen" onclick="setGlyphTool('pen')">
+                        ✏️ पेन
+                    </button>
+                    <button type="button" class="btn-tool" id="btnGlyphEraser" onclick="setGlyphTool('eraser')">
+                        🧹 रबर
+                    </button>
+                    <button type="button" class="btn-tool" id="btnToggleWatermark" onclick="toggleWatermark()">
+                        👁️ वॉटरमार्क
+                    </button>
+                    <button type="button" class="btn-tool" onclick="undoStroke()">
+                        ↩️ पूर्ववत
+                    </button>
+                    <button type="button" class="btn-tool danger" onclick="clearCanvas()">
+                        🗑️ साफ़
+                    </button>
+                    <button type="button" class="btn-tool success" onclick="saveCurrentGlyph(true)">
+                        💾 सहेजें
+                    </button>
+                </div>
+
+                <!-- Navigation Controls -->
+                <div class="nav-arrows-bar">
+                    <button type="button" class="btn-nav btn-nav-prev" onclick="prevCharacter()">
+                        ⬅️ पिछला अक्षर
+                    </button>
+                    <button type="button" class="btn-nav btn-nav-next" onclick="nextCharacter()">
+                        अगला अक्षर ➡️
+                    </button>
+                </div>
+
+                <!-- Category Filter Tabs -->
+                <div class="category-tabs" id="categoryTabs">
+                    <button type="button" class="tab-btn active" onclick="filterCategory('all', this)">सभी (152)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('vowel', this)">स्वर (11)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('consonant', this)">व्यंजन (33)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('conjunct', this)">संयुक्त (5)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('matra', this)">मात्राएं (15)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('digit_dev', this)">अंक ०-९ (10)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('digit_eng', this)">अंक 0-9 (10)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('eng_upper', this)">अंग्रेजी A-Z (26)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('eng_lower', this)">अंग्रेजी a-z (26)</button>
+                    <button type="button" class="tab-btn" onclick="filterCategory('symbol', this)">चिह्न व ॐ (16)</button>
+                </div>
+
+                <!-- Character Grid / Carousel -->
+                <div class="char-grid-wrapper">
+                    <div class="char-grid" id="charGrid"></div>
+                </div>
+
+            </div>
+
+            <!-- SECTION 2: Word & Phrase Practice Mode -->
+            <div id="sectionPhraseMode" style="display: none; flex-direction: column; gap: 12px;">
+
+                <!-- Progress Bar -->
+                <div class="progress-box">
+                    <div class="progress-info">
+                        <span id="phraseProgressText">0 / 15 वाक्य तैयार</span>
+                        <span id="phraseProgressPercent">0%</span>
+                    </div>
+                    <div class="progress-track">
+                        <div class="progress-fill" id="phraseProgressFill"></div>
+                    </div>
+                </div>
+
+                <!-- Current Phrase Header -->
+                <div class="char-prompt-bar">
+                    <div class="char-display-target" style="flex-direction: column; align-items: flex-start; gap: 2px;">
+                        <div style="font-size: 1.45rem; font-weight: 800; color: var(--primary-dark);" id="phraseCurrentDisplay">॥ श्री गणेशाय नमः ॥</div>
+                        <div style="font-size: 0.78rem; color: #64748B;" id="phraseCurrentLabel">मंगलाचरण एवं दोगुनी पाई (॥)</div>
+                    </div>
+                    <div class="category-pill" style="background: #FEF3C7; color: #92400E;" id="phraseDrawnStatus">⏳ बाक़ी</div>
+                </div>
+
+                <!-- Gemini Vision AI Integration Card -->
+                <div class="gemini-ai-card" id="geminiAiCard">
+                    <div class="gemini-ai-header">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="font-size: 1.15rem;">✨</span>
+                            <span style="font-weight: 800; font-size: 0.85rem; color: #1E3A8A;">Gemini 2.0 Flash विज़न AI (सटीक व एकल अक्षर निष्कर्षण)</span>
+                            <span class="ai-status-badge" id="geminiStatusBadge">लोकल AI सक्रिय</span>
+                        </div>
+                        <button type="button" class="btn-sm-toggle" onclick="toggleGeminiSettings()">⚙️ Gemini API Key</button>
+                    </div>
+                    <div class="gemini-key-drawer" id="geminiKeyDrawer" style="display: none;">
+                        <div style="font-size: 0.76rem; color: #475569; line-height: 1.4;">
+                            💡 <strong>स्पष्ट व पूर्ण अक्षर हेतु:</strong> Google AI Studio (<a href="https://aistudio.google.com" target="_blank" style="color: #2563EB; font-weight: 700;">aistudio.google.com</a>) से अपनी निःशुल्क Gemini API Key यहाँ दर्ज करें। Gemini का विज़न मॉडल आपकी लिखावट के प्रत्येक अक्षर को बिना कटे, 100% स्पष्ट व एकल रूप से निकालेगा।
+                        </div>
+                        <div style="display: flex; gap: 8px; margin-top: 4px;">
+                            <input type="password" id="geminiApiKeyInput" class="gemini-input" placeholder="यहाँ Gemini API Key (उदा. AIzaSy...) पेस्ट करें">
+                            <button type="button" class="btn-save-key" onclick="saveGeminiApiKey()">💾 सहेजें</button>
+                            <button type="button" class="btn-clear-key" onclick="clearGeminiApiKey()">🗑️ हटाएं</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Stylus & Palm Rejection Controls -->
+                <div class="input-mode-bar">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span style="font-size: 0.8rem; font-weight: 700; color: #1E293B;">🖊️ इनपुट पेंसिल:</span>
+                        <div class="input-mode-btn-group">
+                            <button type="button" class="btn-input-mode active" id="btnModeSmartStylus" onclick="setInputMode('smart_stylus')" title="DIGIROOT व 3rd पार्टी पेंसिल हेतु - हथेली स्वतः ब्लॉक होगी">
+                                🛡️ DIGIROOT पाम रिजेक्शन ⭐
+                            </button>
+                            <button type="button" class="btn-input-mode" id="btnModePenOnly" onclick="setInputMode('pen_only')" title="केवल हार्डवेयर पेन - हाथ 100% ब्लॉक">
+                                🎯 केवल पेन (Pen Only)
+                            </button>
+                            <button type="button" class="btn-input-mode" id="btnModeAllTouch" onclick="setInputMode('all_touch')" title="उंगली व पेन दोनों">
+                                🖐️ पेन + उंगली
+                            </button>
+                        </div>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px; margin-left: auto;">
+                        <button type="button" class="btn-tool" id="btnTogglePalmGuard" onclick="togglePalmGuard()" style="font-size: 0.76rem; padding: 6px 12px;" title="कैनवास के निचले हिस्से में हथेली टिकाने हेतु सुरक्षा पैड">
+                            🛡️ हथेली पैड (Palm Rest)
+                        </button>
+                        <span class="pointer-status-pill" id="pointerStatusBadge">🛡️ DIGIROOT सुरक्षा सक्रिय</span>
+                    </div>
+                </div>
+
+                <!-- Ruled Notebook Line Canvas -->
+                <div class="phrase-canvas-container">
+                    <!-- Notebook Top Header Band -->
+                    <div class="notebook-header-band">
+                        <span id="notebookPageNum">पृष्ठ संख्या: 01 / 15</span>
+                        <span>📖 हस्तलिपि अभ्यास पुस्तिका (Notebook)</span>
+                        <span id="notebookDateDisplay">दिनांक: 18/11/2026</span>
+                    </div>
+                    <!-- Red Left Double Margin Line -->
+                    <div class="notebook-left-margin"></div>
+                    <!-- Repeating Faint Blue Rules -->
+                    <div class="notebook-ruled-lines"></div>
+
+                    <!-- Phrase Watermark Guide -->
+                    <div class="phrase-watermark" id="phraseWatermark">॥ श्री गणेशाय नमः ॥</div>
+
+                    <!-- Ruled Lines Overlay -->
+                    <div class="phrase-guides"></div>
+
+                    <!-- Palm Rest Guard Overlay (Optional safe physical zone for resting palm) -->
+                    <div class="palm-rest-guard" id="palmRestGuard" style="display: none;">
+                        <div class="palm-rest-handle" id="palmRestHandle" title="हथेली पैड की ऊँचाई घटाने/बढ़ाने के लिए ऊपर-नीचे खींचे"></div>
+                        <div class="palm-rest-text">🛡️ हथेली विश्राम क्षेत्र (Palm Rest Zone) — यहाँ हाथ टिकाकर आराम से लिखें, कोई निशान नहीं बनेगा</div>
+                    </div>
+
+                    <!-- Drawing Canvas (High-DPI Retina Buffer) -->
+                    <canvas id="phraseDrawingCanvas" width="2800" height="1300"></canvas>
+                </div>
+
+                <!-- Tool Buttons -->
+                <div class="canvas-actions">
+                    <button type="button" class="btn-tool active-tool" id="btnPhrasePen" onclick="setPhraseTool('pen')">
+                        ✏️ पेन
+                    </button>
+                    <button type="button" class="btn-tool" id="btnPhraseEraser" onclick="setPhraseTool('eraser')">
+                        🧹 रबर
+                    </button>
+                    <button type="button" class="btn-tool" id="btnTogglePhraseWatermark" onclick="togglePhraseWatermark()">
+                        👁️ वॉटरमार्क
+                    </button>
+                    <button type="button" class="btn-tool" onclick="undoPhraseStroke()">
+                        ↩️ पूर्ववत
+                    </button>
+                    <button type="button" class="btn-tool danger" onclick="clearPhraseCanvas()">
+                        🗑️ साफ़
+                    </button>
+                    <button type="button" class="btn-tool success" onclick="saveCurrentPhrase(true)">
+                        💾 वाक्य सहेजें
+                    </button>
+                    <button type="button" class="btn-tool" style="background:#4F46E5;color:white;border-color:#4F46E5;" onclick="autoExtractAllGlyphs()" title="सभी 14 वाक्यों की लिखावट से लोकल AI द्वारा सभी अक्षरों को अपने आप निकालें">
+                        ⚡ AI अक्षर निकालें
+                    </button>
+                </div>
+
+                <!-- Nav Bar -->
+                <div class="nav-arrows-bar">
+                    <button type="button" class="btn-nav btn-nav-prev" onclick="prevPhrase()">
+                        ⬅️ पिछला वाक्य
+                    </button>
+                    <button type="button" class="btn-nav btn-nav-next" onclick="nextPhrase()">
+                        अगला वाक्य ➡️
+                    </button>
+                </div>
+
+                <!-- Local AI Feedback Card -->
+                <div class="ai-feedback-box" id="aiFeedbackBox">
+                    <div class="ai-feedback-top">
+                        <span style="font-size: 0.82rem; font-weight: 800; color: #166534;">🤖 लोकल AI लिखावट विश्लेषण</span>
+                        <span class="ai-feedback-badge" id="aiScoreBadge">निरंतरता: 96%</span>
+                    </div>
+                    <div style="font-size: 0.74rem; color: #14532D;" id="aiFeedbackText">
+                        🌟 उत्कृष्ट लिखावट! निरंतर शिरोरेखा और स्वाभाविक जुड़ाव बहुत सटीक है।
+                    </div>
+                </div>
+
+                <!-- Phrase Selection List -->
+                <div class="char-grid-wrapper" style="max-height: 140px;">
+                    <div id="phraseListContainer" style="display: flex; flex-direction: column; gap: 6px;"></div>
+                </div>
+
+            </div>
+
+        </div>
+
+        <!-- RIGHT COLUMN: Actions, Live Sandbox & Printout Previews -->
+        <div class="preview-section">
+
+            <!-- Primary Actions Card -->
+            <div class="action-card">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <h2 style="font-size: 1rem; font-weight: 800; color: #1E293B;">फ़ॉन्ट उत्पादन व नियंत्रण</h2>
+                        <p style="font-size: 0.74rem; color: #64748B;" id="compilationStatusSub">फ़ॉन्ट अभी तक कंपाइल नहीं हुआ है</p>
+                    </div>
+                    <div id="activeFontBadge" style="font-size: 0.72rem; font-weight: 700; padding: 4px 10px; border-radius: 12px; background: #FEF3C7; color: #92400E;">
+                        डिफ़ॉल्ट (कलम फ़ॉन्ट सक्रिय)
+                    </div>
+                </div>
+
+                <!-- AI Boldness Stroke Weight -->
+                <div class="boldness-control-box">
+                    <span style="font-size: 0.8rem; font-weight: 700; color: #334155;">🖋️ AI लिखावट मोटाई (AI Boldness Control):</span>
+                    <div class="boldness-btn-group">
+                        <button type="button" class="btn-boldness" id="btnBoldRegular" onclick="setBoldness('regular')">सामान्य (1x)</button>
+                        <button type="button" class="btn-boldness active" id="btnBoldMedium" onclick="setBoldness('medium_bold')">मध्यम बोल्ड (1.3x) ⭐</button>
+                        <button type="button" class="btn-boldness" id="btnBoldExtra" onclick="setBoldness('extra_bold')">गहरा बोल्ड (1.6x)</button>
+                    </div>
+                </div>
+
+                <div class="action-btn-row">
+                    <button type="button" class="big-action-btn btn-compile" id="btnCompileFont" onclick="compileFont()">
+                        <span id="compileBtnIcon">⚡</span>
+                        <span id="compileBtnText">फ़ॉन्ट कंपाइल करें</span>
+                    </button>
+                    <button type="button" class="big-action-btn btn-activate" id="btnActivateFont" onclick="activateFontInApp()">
+                        <span>💾</span>
+                        <span>ऐप में सक्रिय करें</span>
+                    </button>
+                </div>
+
+                <div class="action-btn-row">
+                    <button type="button" class="big-action-btn btn-download" onclick="downloadFontFile()">
+                        <span>📥</span>
+                        <span>.TTF डाउनलोड करें</span>
+                    </button>
+                    <button type="button" class="big-action-btn btn-install" onclick="installFontToWindows()">
+                        <span>💻</span>
+                        <span>कंप्यूटर में इंस्टॉल करें</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Live Testing Sandbox -->
+            <div class="sandbox-box">
+                <div class="sandbox-header">
+                    <div class="sandbox-title">
+                        <span>🧪</span>
+                        <span>लाइव टेस्ट व पूर्वावलोकन (Sandbox)</span>
+                    </div>
+                    <div style="font-size: 0.74rem; color: var(--primary); font-weight: 700;" id="fontVersionText">
+                        v1.0 (Live Preview)
+                    </div>
+                </div>
+
+                <!-- Quick Samples -->
+                <div class="sample-chips">
+                    <button type="button" class="chip-btn" onclick="setSandboxText('राम शरण वर्मा 45 वर्ष मकान नं 14 क')">राम शरण वर्मा (मतदाता)</button>
+                    <button type="button" class="chip-btn" onclick="setSandboxText('दीक्षा श्रीवास्तव पिता: योगेश कुमार')">दीक्षा श्रीवास्तव</button>
+                    <button type="button" class="chip-btn" onclick="setSandboxText('भारती वार्ष्णेय पति: प्रदीप कुमार')">भारती वार्ष्णेय</button>
+                    <button type="button" class="chip-btn" onclick="setSandboxText('EPIC: UPA1234567 भाग सं: 1 क')">EPIC व भाग सं</button>
+                    <button type="button" class="chip-btn" onclick="setSandboxText('0123456789 ०१२३४५६७८९')">अंक (Numbers)</button>
+                </div>
+
+                <!-- Test Input -->
+                <input type="text" class="sandbox-input" id="sandboxInput" value="राम शरण वर्मा 45 वर्ष मकान नं 14 क" oninput="updateLivePreview()" placeholder="यहाँ कुछ भी हिन्दी या अंग्रेजी में लिखें...">
+
+                <!-- Render Box -->
+                <div class="handwritten-preview-card">
+                    <div class="handwritten-render-text" id="sandboxOutput">
+                        राम शरण वर्मा 45 वर्ष मकान नं 14 क
+                    </div>
+                </div>
+            </div>
+
+            <!-- Realistic Voter Slip Mockup -->
+            <div class="mockup-slip-card">
+                <div class="mockup-header">
+                    <h3>🗳️ मतदाता पर्ची में आपकी लिखावट (Sample Voter Slip)</h3>
+                    <span style="font-size: 0.72rem; color: #64748B;">प्रिंटआउट पूर्वावलोकन</span>
+                </div>
+                <table class="mockup-table">
+                    <tr>
+                        <td class="lbl">मतदाता का नाम:</td>
+                        <td class="handwritten-val" id="mockupVoterName">दीक्षा श्रीवास्तव</td>
+                    </tr>
+                    <tr>
+                        <td class="lbl">पिता/पति का नाम:</td>
+                        <td class="handwritten-val" id="mockupFatherName">योगेश कुमार</td>
+                    </tr>
+                    <tr>
+                        <td class="lbl">मकान संख्या व आयु:</td>
+                        <td class="handwritten-val" id="mockupHouseAge">म.सं. 14/2 &nbsp;|&nbsp; 28 वर्ष (महिला)</td>
+                    </tr>
+                    <tr>
+                        <td class="lbl">पहचान पत्र (EPIC):</td>
+                        <td class="handwritten-val" id="mockupEpic">TDP8472910</td>
+                    </tr>
+                </table>
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toastBox">
+        <span id="toastIcon">ℹ️</span>
+        <span id="toastMessage">संदेश</span>
+    </div>
+
+    <!-- Font Studio JavaScript Logic -->
+    <script src="/js/font_studio.js"></script>
+</body>
+</html>

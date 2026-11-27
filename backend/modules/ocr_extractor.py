@@ -112,6 +112,69 @@ class OCRExtractor:
             
         return False, None
 
+    @staticmethod
+    def extract_part_no_from_filename(filename: str) -> Optional[str]:
+        """
+        Extracts the electoral roll Part Number (भाग संख्या) purely from the PDF filename.
+        Handles all ECI, CEO UP, standard booth/part naming conventions.
+        """
+        if not filename:
+            return None
+        
+        # Strip directory path and extension
+        fn = os.path.basename(filename)
+        if fn.lower().endswith(".pdf"):
+            fn = fn[:-4]
+        
+        # Strip leading UUID prefix if file was saved as <uuid>_<original_name>
+        uuid_match = re.match(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}_(.*)$', fn, re.IGNORECASE)
+        if uuid_match:
+            fn = uuid_match.group(1)
+            
+        # Also strip hex prefix like '<hex8>_'
+        hex_prefix_match = re.match(r'^[a-f0-9]{8}_(.*)$', fn, re.IGNORECASE)
+        if hex_prefix_match:
+            fn = hex_prefix_match.group(1)
+
+        # 1. Official ECI CEO pattern: -HIN-<part>- or -ENG-<part>- or -HIN_<part>_
+        # e.g. 2026-EROLLGEN-S24-111-SIR-FinalRoll-Revision1-HIN-232-WI
+        m = re.search(r'-(?:HIN|ENG)[-_](\d{1,4})[-_]', fn, re.IGNORECASE)
+        if m:
+            return str(int(m.group(1)))
+
+        # 2. Explicit 'Part' / 'भाग' / 'Booth' prefix:
+        # e.g. UP_AC174_Part125, Part_236_Test, भाग-232, Booth_45
+        m = re.search(r'(?:part|भाग|booth|बूथ)[-_ ]*(\d{1,4})', fn, re.IGNORECASE)
+        if m:
+            return str(int(m.group(1)))
+
+        # 3. Pure digit filename: e.g. '232', '0232', '1', '01'
+        if fn.strip().isdigit():
+            return str(int(fn.strip()))
+
+        # 4. Pattern with Assembly and Part: e.g. AC111_0232, AC111-232, 111_232, 111-232
+        m = re.search(r'(?:AC|ac)?\d{1,3}[-_](\d{1,4})(?:[-_ ]|$)', fn)
+        if m:
+            return str(int(m.group(1)))
+
+        # 5. Starting with digits: e.g. '232_Babrala', '232-Sambhal'
+        m = re.match(r'^(\d{1,4})[-_ ]', fn)
+        if m:
+            return str(int(m.group(1)))
+
+        # 6. Ending with digits: e.g. 'Babrala_232', 'Sambhal-232'
+        m = re.search(r'[-_ ](\d{1,4})$', fn)
+        if m:
+            return str(int(m.group(1)))
+
+        # 7. Any isolated 1-4 digit number
+        nums = re.findall(r'\b\d{1,4}\b', fn)
+        if nums:
+            # Return the last number (usually part number comes after assembly number)
+            return str(int(nums[-1]))
+
+        return None
+
     @classmethod
     def extract_cover_metadata(cls, pdf_path: str) -> Dict[str, Optional[str]]:
         """
@@ -191,13 +254,8 @@ class OCRExtractor:
             
             # Cross-verify and fallback with ECI filename pattern
             fn = os.path.basename(pdf_path)
-            fn_m = re.search(r'-(?:HIN|ENG)-(\d{1,4})-', fn, re.IGNORECASE)
-            if not fn_m:
-                fn_m = re.search(r'[-_](\d{1,4})[-_][A-Za-z0-9]+\.pdf', fn, re.IGNORECASE)
-            if not fn_m:
-                fn_m = re.search(r'(?:Part|भाग)[-_]?(\d{1,4})', fn, re.IGNORECASE)
-            if fn_m:
-                fn_part = fn_m.group(1).lstrip("0") or "0"
+            fn_part = cls.extract_part_no_from_filename(fn)
+            if fn_part:
                 if not meta.get("part_no"):
                     meta["part_no"] = fn_part
                 elif meta.get("polling_station") and f"{fn_part} -" in meta["polling_station"] and meta["part_no"] != fn_part:
@@ -1404,10 +1462,14 @@ class OCRExtractor:
         def _clean_devanagari_field(text: str) -> str:
             if not text:
                 return ""
-            cleaned = re.sub(r'^[^\u0900-\u097F\w]+|[^\u0900-\u097F\w]+$', '', text).strip()
-            cleaned = re.sub(r'^(?:निर्वाचक\s+का\s+नाम|नाम|पिता\s+का\s+नाम|पति\s+का\s+नाम|माता\s+का\s+नाम|अन्य\s+का\s+नाम)\s*[:;\-—]?\s*', '', cleaned, flags=re.IGNORECASE).strip()
-            cleaned = re.sub(r'^[^\u0900-\u097F\w]+', '', cleaned).strip()
-            return cleaned
+            try:
+                from .error_corrector import DevanagariLinguisticAI
+                return DevanagariLinguisticAI.clean_and_repair_hindi_name(text)
+            except Exception:
+                cleaned = re.sub(r'^[^\u0900-\u097F\w]+|[^\u0900-\u097F\w]+$', '', text).strip()
+                cleaned = re.sub(r'^(?:निर्वाचक\s+का\s+नाम|नाम|पिता\s+का\s+नाम|पति\s+का\s+नाम|माता\s+का\s+नाम|अन्य\s+का\s+नाम)\s*[:;\-—]?\s*', '', cleaned, flags=re.IGNORECASE).strip()
+                cleaned = re.sub(r'^[^\u0900-\u097F\w]+', '', cleaned).strip()
+                return cleaned
 
         name_val = _clean_devanagari_field(parsed.name if (parsed and parsed.name) else "")
         rel_name_val = _clean_devanagari_field(parsed.relation_name if (parsed and parsed.relation_name) else "")

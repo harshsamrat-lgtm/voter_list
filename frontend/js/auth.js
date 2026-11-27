@@ -5,7 +5,51 @@
  * - Token & Session Management (localStorage + cookie)
  * - Login, Logout, Self-Service Password Change
  * - Authenticated fetch wrapper (authFetch)
+ * - Automatic Ngrok Browser Warning Bypass for all requests
  */
+
+// =============================================================================
+// GLOBAL NGROK BROWSER WARNING BYPASS INTERCEPTOR
+// Sets 'ngrok-skip-browser-warning: true' request header on all fetch & XHR calls
+// =============================================================================
+(function() {
+    if (typeof window !== 'undefined' && window.fetch) {
+        const origFetch = window.fetch;
+        window.fetch = function(resource, init) {
+            init = init || {};
+            if (!init.headers) {
+                init.headers = {};
+            }
+            if (init.headers instanceof Headers) {
+                if (!init.headers.has('ngrok-skip-browser-warning')) {
+                    init.headers.set('ngrok-skip-browser-warning', 'true');
+                }
+            } else if (Array.isArray(init.headers)) {
+                init.headers.push(['ngrok-skip-browser-warning', 'true']);
+            } else {
+                init.headers['ngrok-skip-browser-warning'] = 'true';
+            }
+            return origFetch.call(this, resource, init);
+        };
+    }
+
+    if (typeof window !== 'undefined' && window.XMLHttpRequest) {
+        const origOpen = XMLHttpRequest.prototype.open;
+        const origSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function() {
+            this._ngrokReq = true;
+            return origOpen.apply(this, arguments);
+        };
+        XMLHttpRequest.prototype.send = function() {
+            if (this._ngrokReq) {
+                try {
+                    this.setRequestHeader('ngrok-skip-browser-warning', 'true');
+                } catch (e) {}
+            }
+            return origSend.apply(this, arguments);
+        };
+    }
+})();
 
 const VoterAuth = (function() {
     const TOKEN_KEY = 'voter_auth_token';
@@ -163,6 +207,7 @@ const VoterAuth = (function() {
             headers['Authorization'] = `Bearer ${token}`;
             headers['x-auth-token'] = token;
         }
+        headers['ngrok-skip-browser-warning'] = 'true';
         return fetch(url, { ...options, headers });
     }
 

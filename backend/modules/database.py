@@ -103,6 +103,9 @@ class VoterDatabase:
 
             # Panchayat & Nikay voter table
             cls._ensure_panchayat_table(conn)
+
+            # Local Nagar Panchayat Survey & Families offline tables
+            cls._ensure_local_survey_tables(conn)
             
         cls._initialized = True
 
@@ -152,9 +155,94 @@ class VoterDatabase:
                 FOREIGN KEY(voter_id) REFERENCES voters(id)
             );
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS survey_unmatched_overrides (
+                family_id TEXT NOT NULL,
+                member_id TEXT NOT NULL,
+                member_name TEXT,
+                unmatched_by TEXT DEFAULT 'admin',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(family_id, member_id)
+            );
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_svm_fam_mem ON survey_voter_mappings(family_id, member_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_svm_voter_id ON survey_voter_mappings(voter_id);")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_svm_family_id ON survey_voter_mappings(family_id);")
+        conn.commit()
+
+    @classmethod
+    def _ensure_local_survey_tables(cls, conn: sqlite3.Connection):
+        """Ensures local_survey_houses, local_survey_members, and local_survey_sync_meta tables exist."""
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS local_survey_houses (
+                id TEXT PRIMARY KEY,
+                house_number TEXT,
+                property_id TEXT,
+                zone TEXT,
+                ward TEXT,
+                street TEXT,
+                owner_name TEXT,
+                head_name TEXT,
+                head_father_husband TEXT,
+                owner_gender TEXT,
+                address TEXT,
+                property_type TEXT,
+                gps_location TEXT,
+                family_id TEXT,
+                is_active INTEGER DEFAULT 1,
+                is_deleted INTEGER DEFAULT 0,
+                raw_json TEXT,
+                synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsh_zone_street ON local_survey_houses(zone, street);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsh_ward_street ON local_survey_houses(ward, street);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsh_family_id ON local_survey_houses(family_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsh_house_number ON local_survey_houses(house_number);")
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS local_survey_members (
+                id TEXT PRIMARY KEY,
+                family_id TEXT NOT NULL,
+                member_id TEXT NOT NULL,
+                survey_id TEXT,
+                zone TEXT,
+                ward TEXT,
+                street TEXT,
+                house_number TEXT,
+                name TEXT NOT NULL,
+                father_husband_name TEXT,
+                age INTEGER DEFAULT 0,
+                gender TEXT,
+                relationship TEXT,
+                mobile TEXT,
+                is_owner INTEGER DEFAULT 0,
+                is_voter_registered INTEGER DEFAULT 0,
+                voter_epic TEXT,
+                voter_part_no TEXT,
+                voter_serial_no TEXT,
+                voter_name TEXT,
+                voter_mapped_at TEXT,
+                raw_json TEXT
+            );
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsm_fam_mem ON local_survey_members(family_id, member_id);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsm_zone_street ON local_survey_members(zone, street);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsm_name ON local_survey_members(name);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lsm_survey_id ON local_survey_members(survey_id);")
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS local_survey_sync_meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                last_synced_at TEXT,
+                total_houses INTEGER DEFAULT 0,
+                total_families INTEGER DEFAULT 0,
+                total_members INTEGER DEFAULT 0,
+                total_eligible_17plus INTEGER DEFAULT 0,
+                status TEXT DEFAULT 'idle',
+                message TEXT
+            );
+        """)
         conn.commit()
 
     @classmethod
@@ -2300,6 +2388,8 @@ class VoterDatabase:
                 voter["epic_no"], voter["part_no"], voter["serial_no"], voter["name"],
                 mapped_by, notes
             ))
+            # Clear any previously recorded unmatched override for this member
+            cursor.execute("DELETE FROM survey_unmatched_overrides WHERE family_id = ? AND member_id = ?;", (family_id, member_id))
             conn.commit()
 
             return {
@@ -2318,9 +2408,14 @@ class VoterDatabase:
         cls,
         family_id: str,
         member_id: str,
+        member_name: Optional[str] = None,
+        unmatched_by: str = "admin",
         db_id: Optional[str] = None
     ) -> bool:
-        """Deletes a member-to-voter mapping."""
+        """
+        Deletes a member-to-voter mapping and registers an explicit unmatched override
+        so that subsequent audits will not re-match this member automatically.
+        """
         if not cls._initialized:
             cls.init_db(db_id=db_id)
 
@@ -2328,8 +2423,40 @@ class VoterDatabase:
             cls._ensure_mapping_table(conn)
             cursor = conn.cursor()
             cursor.execute("DELETE FROM survey_voter_mappings WHERE family_id = ? AND member_id = ?;", (family_id, member_id))
+
+            # Record explicit unmatched override
+            cursor.execute("""
+                INSERT OR REPLACE INTO survey_unmatched_overrides (family_id, member_id, member_name, unmatched_by, created_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP);
+            """, (family_id, member_id, member_name or "", unmatched_by))
+
+            conn.commit()
+            return True
+
+    @classmethod
+    def clear_unmatched_override(cls, family_id: str, member_id: str, db_id: Optional[str] = None) -> bool:
+        """Clears an explicit unmatched override, allowing future auto-matching."""
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+
+        with cls.get_connection(db_id=db_id, purpose="write") as conn:
+            cls._ensure_mapping_table(conn)
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM survey_unmatched_overrides WHERE family_id = ? AND member_id = ?;", (family_id, member_id))
             conn.commit()
             return cursor.rowcount > 0
+
+    @classmethod
+    def get_all_unmatched_overrides_set(cls, db_id: Optional[str] = None) -> set:
+        """Returns set of f'{family_id}_{member_id}' for all members explicitly marked as unlinked/unmatched."""
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+
+        with cls.get_connection(db_id=db_id, purpose="read") as conn:
+            cls._ensure_mapping_table(conn)
+            cursor = conn.cursor()
+            cursor.execute("SELECT family_id, member_id FROM survey_unmatched_overrides;")
+            return {f"{r['family_id']}_{r['member_id']}" for r in cursor.fetchall()}
 
     @classmethod
     def get_mappings_by_family(cls, family_id: str, db_id: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -2359,5 +2486,546 @@ class VoterDatabase:
                 key = f"{d.get('family_id')}_{d.get('member_id')}"
                 mappings[key] = d
             return mappings
+
+    # =========================================================================
+    # LOCAL NAGAR PANCHAYAT SURVEY DATA MANAGEMENT (100% OFFLINE)
+    # =========================================================================
+
+    @classmethod
+    def save_local_survey_bulk(
+        cls,
+        houses: List[Dict[str, Any]],
+        members: List[Dict[str, Any]],
+        meta_info: Dict[str, Any],
+        db_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Saves all Nagar Panchayat survey houses and family members in bulk into SQLite in a single transaction.
+        Ultra-fast (executes in milliseconds).
+        """
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+
+        with cls.get_connection(db_id=db_id, purpose="write") as conn:
+            cls._ensure_local_survey_tables(conn)
+            cursor = conn.cursor()
+
+            # Clear old records to prevent stale/duplicate entries
+            cursor.execute("DELETE FROM local_survey_houses;")
+            cursor.execute("DELETE FROM local_survey_members;")
+
+            # 1. Insert Houses
+            house_rows = []
+            for h in houses:
+                house_rows.append((
+                    h.get("id"),
+                    str(h.get("houseNumber") or h.get("house_number") or ""),
+                    str(h.get("propertyId") or h.get("property_id") or ""),
+                    str(h.get("zone") or ""),
+                    str(h.get("ward") or ""),
+                    str(h.get("street") or ""),
+                    str(h.get("ownerName") or h.get("owner_name") or ""),
+                    str(h.get("headName") or h.get("head_name") or ""),
+                    str(h.get("headFatherHusbandName") or h.get("head_father_husband") or ""),
+                    str(h.get("ownerGender") or h.get("owner_gender") or ""),
+                    str(h.get("address") or ""),
+                    str(h.get("propertyType") or h.get("property_type") or ""),
+                    str(h.get("gpsLocation") or h.get("gps_location") or ""),
+                    str(h.get("familyId") or h.get("family_id") or ""),
+                    1 if h.get("isActive") is not False else 0,
+                    1 if h.get("isDeleted") is True else 0,
+                    json.dumps(h.get("rawJson") or {}, ensure_ascii=False) if h.get("rawJson") else None
+                ))
+
+            cursor.executemany("""
+                INSERT OR REPLACE INTO local_survey_houses (
+                    id, house_number, property_id, zone, ward, street,
+                    owner_name, head_name, head_father_husband, owner_gender,
+                    address, property_type, gps_location, family_id,
+                    is_active, is_deleted, raw_json, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP);
+            """, house_rows)
+
+            # 2. Insert Members
+            member_rows = []
+            for m in members:
+                m_id = str(m.get("memberId") or m.get("member_id") or uuid.uuid4())
+                f_id = str(m.get("familyId") or m.get("family_id") or "")
+                pk = f"{f_id}_{m_id}"
+                member_rows.append((
+                    pk,
+                    f_id,
+                    m_id,
+                    str(m.get("surveyId") or m.get("survey_id") or ""),
+                    str(m.get("zone") or ""),
+                    str(m.get("ward") or ""),
+                    str(m.get("street") or ""),
+                    str(m.get("houseNumber") or m.get("house_number") or ""),
+                    str(m.get("name") or "").strip(),
+                    str(m.get("fatherHusbandName") or m.get("father_husband_name") or "").strip(),
+                    int(m.get("age") or 0),
+                    str(m.get("gender") or "अन्य"),
+                    str(m.get("relationship") or "सदस्य"),
+                    str(m.get("mobile") or ""),
+                    1 if m.get("isOwner") else 0,
+                    1 if m.get("isVoterRegistered") else 0,
+                    str(m.get("voterEpic") or ""),
+                    str(m.get("voterPartNo") or ""),
+                    str(m.get("voterSerialNo") or ""),
+                    str(m.get("voterName") or ""),
+                    str(m.get("voterMappedAt") or ""),
+                    json.dumps(m.get("rawJson") or {}, ensure_ascii=False) if m.get("rawJson") else None
+                ))
+
+            cursor.executemany("""
+                INSERT OR REPLACE INTO local_survey_members (
+                    id, family_id, member_id, survey_id, zone, ward, street, house_number,
+                    name, father_husband_name, age, gender, relationship, mobile,
+                    is_owner, is_voter_registered, voter_epic, voter_part_no, voter_serial_no,
+                    voter_name, voter_mapped_at, raw_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """, member_rows)
+
+            # 3. Update Sync Meta
+            now_iso = datetime.now().strftime("%d %b %Y, %I:%M %p")
+            cursor.execute("""
+                INSERT OR REPLACE INTO local_survey_sync_meta (
+                    id, last_synced_at, total_houses, total_families, total_members,
+                    total_eligible_17plus, status, message
+                ) VALUES (
+                    1, ?, ?, ?, ?, ?, 'completed', ?
+                );
+            """, (
+                now_iso,
+                len(houses),
+                int(meta_info.get("total_families") or 0),
+                len(members),
+                int(meta_info.get("total_eligible_17plus") or 0),
+                f"सफलतापूर्वक {len(houses)} मकान एवं {len(members)} सदस्य स्थानीय डेटाबेस में सुरक्षित किए गए।"
+            ))
+
+            conn.commit()
+
+        return {
+            "success": True,
+            "total_houses": len(houses),
+            "total_members": len(members),
+            "synced_at": now_iso
+        }
+
+    @classmethod
+    def has_local_survey_data(cls, db_id: Optional[str] = None) -> bool:
+        """Returns True if local survey database has records."""
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+        try:
+            with cls.get_connection(db_id=db_id, purpose="read") as conn:
+                cls._ensure_local_survey_tables(conn)
+                cursor = conn.cursor()
+                cursor.execute("SELECT COUNT(*) FROM local_survey_houses;")
+                cnt = cursor.fetchone()[0]
+                return cnt > 0
+        except Exception:
+            return False
+
+    @classmethod
+    def get_local_survey_meta(cls, db_id: Optional[str] = None) -> Dict[str, Any]:
+        """Returns metadata about the locally stored survey dataset."""
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+        try:
+            with cls.get_connection(db_id=db_id, purpose="read") as conn:
+                cls._ensure_local_survey_tables(conn)
+                cursor = conn.cursor()
+                cursor.execute("SELECT * FROM local_survey_sync_meta WHERE id = 1;")
+                row = cursor.fetchone()
+                if row:
+                    d = dict(row)
+                    d["has_local_data"] = (d.get("total_houses") or 0) > 0
+                    return d
+        except Exception:
+            pass
+        return {
+            "has_local_data": False,
+            "total_houses": 0,
+            "total_families": 0,
+            "total_members": 0,
+            "total_eligible_17plus": 0,
+            "last_synced_at": None,
+            "status": "idle"
+        }
+
+    @classmethod
+    def get_local_survey_streets(cls, db_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Retrieves unique zones, wards, streets, and house counts directly from local SQLite.
+        Matches the contract of PropertySurveySync.fetch_streets().
+        """
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+
+        with cls.get_connection(db_id=db_id, purpose="read") as conn:
+            cls._ensure_local_survey_tables(conn)
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT zone, ward, street, COUNT(*) as cnt
+                FROM local_survey_houses
+                WHERE (is_active = 1 OR is_active IS NULL) AND (is_deleted = 0 OR is_deleted IS NULL)
+                GROUP BY zone, ward, street;
+            """)
+            rows = cursor.fetchall()
+
+        zones_set = set()
+        wards_set = set()
+        streets_set = set()
+        streets_by_zone = defaultdict(list)
+        streets_by_ward = defaultdict(list)
+        house_count_by_zone = defaultdict(int)
+        house_count_by_street = defaultdict(int)
+        house_count_by_ward = defaultdict(int)
+        total_houses = 0
+
+        for r in rows:
+            zone = (r["zone"] or "").strip()
+            ward = (r["ward"] or "").strip()
+            street = (r["street"] or "").strip()
+            cnt = int(r["cnt"] or 0)
+            total_houses += cnt
+
+            if zone:
+                zones_set.add(zone)
+                house_count_by_zone[zone] += cnt
+            if ward:
+                wards_set.add(ward)
+                house_count_by_ward[ward] += cnt
+            if street:
+                streets_set.add(street)
+                if zone and street not in streets_by_zone[zone]:
+                    streets_by_zone[zone].append(street)
+                if ward and street not in streets_by_ward[ward]:
+                    streets_by_ward[ward].append(street)
+                st_key = f"{zone}_{street}" if zone else street
+                house_count_by_street[st_key] += cnt
+
+        def natural_sort_key(s: str):
+            digits = "".join(c for c in s if c.isdigit())
+            return (int(digits) if digits else 9999, s)
+
+        zones = sorted(list(zones_set), key=natural_sort_key)
+        wards = sorted(list(wards_set), key=natural_sort_key)
+        all_streets = sorted(list(streets_set), key=natural_sort_key)
+
+        for z in streets_by_zone:
+            streets_by_zone[z] = sorted(streets_by_zone[z], key=natural_sort_key)
+        for w in streets_by_ward:
+            streets_by_ward[w] = sorted(streets_by_ward[w], key=natural_sort_key)
+
+        return {
+            "success": True,
+            "source": "local_sqlite",
+            "sourceLabel": "💾 ऑफ़लाइन लोकल डेटाबेस (नगर पंचायत डेटा सुरक्षित)",
+            "totalSurveys": total_houses,
+            "zones": zones,
+            "streetsByZone": dict(streets_by_zone),
+            "allStreets": all_streets,
+            "wards": wards,
+            "streetsByWard": dict(streets_by_ward),
+            "houseCountByZone": dict(house_count_by_zone),
+            "houseCountByStreet": dict(house_count_by_street),
+            "houseCountByWard": dict(house_count_by_ward)
+        }
+
+    @classmethod
+    def get_local_street_houses_and_members(
+        cls,
+        street: Optional[str] = None,
+        zone: Optional[str] = None,
+        ward: Optional[str] = None,
+        min_age: int = 17,
+        db_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Loads houses and eligible family members directly from local SQLite database in under 10ms.
+        Applies active manual mappings from survey_voter_mappings.
+        Matches the contract expected by audit_street_voters.
+        """
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+
+        clean_street = (street or "").strip()
+        clean_zone = (zone or "").strip()
+        clean_ward = (ward or "").strip()
+
+        # Build SQL filters for houses
+        h_conditions = ["(is_active = 1 OR is_active IS NULL)", "(is_deleted = 0 OR is_deleted IS NULL)"]
+        h_params = []
+
+        if clean_street and clean_street.upper() not in ("ALL", "ANY", "-- समस्त गलियाँ --"):
+            h_conditions.append("street = ?")
+            h_params.append(clean_street)
+
+        if clean_zone and clean_zone.upper() not in ("ALL", "ANY", "-- समस्त ज़ोन --"):
+            h_conditions.append("zone = ?")
+            h_params.append(clean_zone)
+
+        if clean_ward and clean_ward.upper() not in ("ALL", "ANY"):
+            h_conditions.append("ward = ?")
+            h_params.append(clean_ward)
+
+        where_clause = " WHERE " + " AND ".join(h_conditions)
+
+        with cls.get_connection(db_id=db_id, purpose="read") as conn:
+            cls._ensure_local_survey_tables(conn)
+            cls._ensure_mapping_table(conn)
+            cursor = conn.cursor()
+
+            # 1. Fetch Houses
+            cursor.execute(f"SELECT * FROM local_survey_houses {where_clause};", h_params)
+            house_rows = cursor.fetchall()
+
+            # 2. Fetch Members for this scope
+            m_conditions = ["age >= ?"]
+            m_params = [min_age]
+            if clean_street and clean_street.upper() not in ("ALL", "ANY", "-- समस्त गलियाँ --"):
+                m_conditions.append("street = ?")
+                m_params.append(clean_street)
+            if clean_zone and clean_zone.upper() not in ("ALL", "ANY", "-- समस्त ज़ोन --"):
+                m_conditions.append("zone = ?")
+                m_params.append(clean_zone)
+            if clean_ward and clean_ward.upper() not in ("ALL", "ANY"):
+                m_conditions.append("ward = ?")
+                m_params.append(clean_ward)
+
+            m_where = " WHERE " + " AND ".join(m_conditions)
+            cursor.execute(f"SELECT * FROM local_survey_members {m_where};", m_params)
+            member_rows = cursor.fetchall()
+
+            # 3. Load active mappings
+            cursor.execute("SELECT * FROM survey_voter_mappings;")
+            mapping_dict = {}
+            for r in cursor.fetchall():
+                d = dict(r)
+                key = f"{d.get('family_id')}_{d.get('member_id')}"
+                mapping_dict[key] = d
+
+        # Group members by family_id and survey_id
+        members_by_fam = defaultdict(list)
+        members_by_survey = defaultdict(list)
+        total_eligible = 0
+
+        for r in member_rows:
+            m_dict = dict(r)
+            f_id = m_dict.get("family_id") or ""
+            m_id = m_dict.get("member_id") or ""
+            s_id = m_dict.get("survey_id") or ""
+            m_key = f"{f_id}_{m_id}"
+
+            # Check if active manual mapping exists in SQLite
+            mapping = mapping_dict.get(m_key)
+            if mapping:
+                is_reg = True
+                epic = mapping.get("epic_no") or ""
+                part = str(mapping.get("part_no") or "")
+                serial = str(mapping.get("serial_no") or "")
+                v_name = mapping.get("voter_name") or m_dict.get("name") or ""
+                mapped_at = str(mapping.get("mapped_at") or "")
+            else:
+                is_reg = bool(m_dict.get("is_voter_registered"))
+                epic = str(m_dict.get("voter_epic") or "")
+                part = str(m_dict.get("voter_part_no") or "")
+                serial = str(m_dict.get("voter_serial_no") or "")
+                v_name = str(m_dict.get("voter_name") or "")
+                mapped_at = str(m_dict.get("voter_mapped_at") or "")
+
+            formatted_member = {
+                "name": str(m_dict.get("name") or "").strip(),
+                "fatherHusbandName": str(m_dict.get("father_husband_name") or "").strip(),
+                "age": int(m_dict.get("age") or 0),
+                "gender": m_dict.get("gender") or "अन्य",
+                "relationship": m_dict.get("relationship") or "सदस्य",
+                "mobile": m_dict.get("mobile") or "",
+                "memberId": m_id,
+                "isOwner": bool(m_dict.get("is_owner")),
+                "isVoterRegistered": is_reg,
+                "voterEpic": epic,
+                "voterPartNo": part,
+                "voterSerialNo": serial,
+                "voterName": v_name,
+                "voterMappedAt": mapped_at
+            }
+            total_eligible += 1
+            if f_id:
+                members_by_fam[f_id].append(formatted_member)
+            if s_id:
+                members_by_survey[s_id].append(formatted_member)
+
+        # Build houses list
+        houses = []
+        for r in house_rows:
+            h_dict = dict(r)
+            s_id = h_dict.get("id") or ""
+            f_id = h_dict.get("family_id") or ""
+
+            # Members priority: family_id match, then survey_id match
+            mem_list = members_by_fam.get(f_id) or members_by_survey.get(s_id) or []
+
+            houses.append({
+                "id": s_id,
+                "houseNumber": h_dict.get("house_number") or "1",
+                "propertyId": h_dict.get("property_id") or "",
+                "address": h_dict.get("address") or "",
+                "zone": h_dict.get("zone") or zone or "",
+                "ward": h_dict.get("ward") or ward or "",
+                "street": h_dict.get("street") or street or "",
+                "ownerName": h_dict.get("owner_name") or "उपलब्ध नहीं",
+                "headName": h_dict.get("head_name") or h_dict.get("owner_name") or "उपलब्ध नहीं",
+                "headFatherHusbandName": h_dict.get("head_father_husband") or "",
+                "gpsLocation": h_dict.get("gps_location"),
+                "familyId": f_id,
+                "propertyType": h_dict.get("property_type") or "",
+                "eligibleMembersCount": len(mem_list),
+                "eligibleMembers": mem_list
+            })
+
+        # Natural sort houses by house number
+        def house_sort_key(item: Dict[str, Any]):
+            h = str(item.get("houseNumber") or "").strip()
+            num = ""
+            for c in h:
+                if c.isdigit(): num += c
+                else: break
+            return (int(num) if num else 99999, h)
+
+        houses.sort(key=house_sort_key)
+
+        return {
+            "success": True,
+            "source": "local_sqlite",
+            "sourceLabel": "💾 ऑफ़लाइन लोकल डेटाबेस (100% इंटरनेट मुक्त)",
+            "street": street,
+            "zone": zone,
+            "ward": ward,
+            "totalHouses": len(houses),
+            "totalEligibleMembers": total_eligible,
+            "houses": houses
+        }
+
+    @classmethod
+    def update_local_member_mapping(
+        cls,
+        family_id: str,
+        member_id: str,
+        epic_no: str,
+        part_no: str,
+        serial_no: str,
+        voter_name: str,
+        is_registered: bool = True,
+        db_id: Optional[str] = None
+    ) -> bool:
+        """Updates voter registration fields for a member directly in local_survey_members."""
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+        with cls.get_connection(db_id=db_id, purpose="write") as conn:
+            cls._ensure_local_survey_tables(conn)
+            cursor = conn.cursor()
+            now_iso = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            if is_registered:
+                cursor.execute("""
+                    UPDATE local_survey_members
+                    SET is_voter_registered = 1,
+                        voter_epic = ?,
+                        voter_part_no = ?,
+                        voter_serial_no = ?,
+                        voter_name = ?,
+                        voter_mapped_at = ?
+                    WHERE family_id = ? AND member_id = ?;
+                """, (epic_no, str(part_no or ""), str(serial_no or ""), voter_name, now_iso, family_id, member_id))
+            else:
+                cursor.execute("""
+                    UPDATE local_survey_members
+                    SET is_voter_registered = 0,
+                        voter_epic = '',
+                        voter_part_no = '',
+                        voter_serial_no = '',
+                        voter_name = '',
+                        voter_mapped_at = ''
+                    WHERE family_id = ? AND member_id = ?;
+                """, (family_id, member_id))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    @classmethod
+    def clear_local_survey_data(cls, db_id: Optional[str] = None) -> bool:
+        """Clears local survey tables."""
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+        with cls.get_connection(db_id=db_id, purpose="write") as conn:
+            cls._ensure_local_survey_tables(conn)
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM local_survey_houses;")
+            cursor.execute("DELETE FROM local_survey_members;")
+            cursor.execute("DELETE FROM local_survey_sync_meta;")
+            conn.commit()
+            return True
+
+    @classmethod
+    def re_resolve_local_survey_kinship(cls, db_id: Optional[str] = None) -> int:
+        """
+        Re-computes and cleans father_husband_name for all locally stored survey members.
+        Fixes the bug where house owner's name was falsely assigned as father/husband of all members.
+        """
+        from collections import defaultdict
+        from .property_survey_sync import resolve_member_father_husband_name
+
+        if not cls._initialized:
+            cls.init_db(db_id=db_id)
+
+        with cls.get_connection(db_id=db_id, purpose="write") as conn:
+            cls._ensure_local_survey_tables(conn)
+            cursor = conn.cursor()
+
+            # 1. Fetch houses
+            cursor.execute("SELECT family_id, owner_name, head_name, head_father_husband FROM local_survey_houses;")
+            houses = {r["family_id"]: dict(r) for r in cursor.fetchall()}
+
+            # 2. Fetch members
+            cursor.execute("SELECT id, family_id, member_id, name, father_husband_name, age, gender, relationship, is_owner FROM local_survey_members;")
+            all_members = [dict(r) for r in cursor.fetchall()]
+
+            if not all_members:
+                return 0
+
+            # Group members by family_id
+            fam_members = defaultdict(list)
+            for m in all_members:
+                fam_members[m["family_id"]].append(m)
+
+            updates = []
+            for fid, mems in fam_members.items():
+                h = houses.get(fid, {})
+                head_name = (h.get("head_name") or h.get("owner_name") or "").strip()
+                head_father = (h.get("head_father_husband") or "").strip()
+
+                for idx, m in enumerate(mems):
+                    clean_rel = resolve_member_father_husband_name(
+                        member=m,
+                        m_idx=idx,
+                        all_members=mems,
+                        fam=None,
+                        head_name=head_name,
+                        head_father=head_father,
+                        head_gender="पुरुष"
+                    )
+                    current_rel = (m.get("father_husband_name") or "").strip()
+                    if clean_rel != current_rel:
+                        updates.append((clean_rel, m["id"]))
+
+            if updates:
+                cursor.executemany("UPDATE local_survey_members SET father_husband_name = ? WHERE id = ?;", updates)
+                conn.commit()
+                print(f"[VoterDatabase] Successfully corrected father_husband_name for {len(updates)} survey members.")
+
+            return len(updates)
+
 
 

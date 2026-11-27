@@ -6,7 +6,7 @@ Extracts: Serial No, Name, Relation Type, Relative Name, House No, Age, Gender, 
 import re
 from typing import Optional, List, Dict, Any
 from ..models.voter import VoterRecord
-from .validator import clean_hindi_text, normalize_gender, normalize_relation_type, clean_epic_no, validate_voter_record, clean_house_no, normalize_digits, DEVANAGARI_DIGITS, is_genuine_voter
+from .validator import clean_hindi_text, normalize_digital_devanagari, normalize_gender, normalize_relation_type, clean_epic_no, validate_voter_record, clean_house_no, normalize_digits, DEVANAGARI_DIGITS, is_genuine_voter
 from .community_detector import identify_voter_community
 
 
@@ -27,7 +27,9 @@ class UPFieldParser:
         }
         if not text:
             return meta
-        
+        text = normalize_digital_devanagari(text)
+        # Rejoin wrapped Hindi header words like 'स्थि\nति :'
+        text = re.sub(r'स्थि\s*[\r\n]+\s*ति', 'स्थिति', text)
         # 1. Part number pattern (e.g. 'भाग संख्या : : 235', 'भाग संख्या : 125', 'भाग सं० 235', 'Part No. 125')
         part_match = re.search(
             r'(?<!अनु)(?:भाग\s*(?:संख्या|सं(?:०|\.)?|नं(?:०|\.)?)?|Part\s*No\.?)\s*[:\-–—\.\s]+([0-9\u0966-\u096F]+)',
@@ -81,6 +83,9 @@ class UPFieldParser:
         }
         if not text:
             return meta
+        text = normalize_digital_devanagari(text)
+        # Rejoin wrapped Hindi header words like 'स्थि\nति :'
+        text = re.sub(r'स्थि\s*[\r\n]+\s*ति', 'स्थिति', text)
 
         # 1. Part Number:
         # e.g. 'भाग संख्या : : 235', 'भाग संख्या : 125', 'भाग सं० 219'
@@ -99,9 +104,9 @@ class UPFieldParser:
                 meta["part_no"] = normalize_digits(booth_m.group(1).strip())
 
         # 2. Assembly Constituency:
-        # e.g. 'विधानसभा निर्वाचन क्षेत्र की संख्या व नाम और आरक्षण स्थिति : - गुन्नौर (सामान्य)'
+        # e.g. 'विधानसभा निर्वाचन क्षेत्र की संख्या व नाम और आरक्षण स्थिति : 111 - गुन्नौर (सामान्य)'
         assembly_match = re.search(
-            r'(?:विधान\s*सभा\s*निर्वाचन\s*क्षेत्र[^\n\r:]*|विधान\s*सभा|Assembly\s*Constituency)\s*[:\-–—\.\s]+([^\n\r]+?)(?=\s*(?<!अनु)भाग\s*संख्या|\s*संसदीय|$)',
+            r'(?:विधान\s*सभा\s*निर्वाचन\s*क्षेत्र[^:]{0,120}|विधान\s*सभा|Assembly\s*Constituency)\s*[:\-–—\.\s]+([^\n\r]+?)(?=\s*(?<!अनु)भाग\s*संख्या|\s*संसदीय|$)',
             text,
             re.IGNORECASE
         )
@@ -344,6 +349,9 @@ class UPFieldParser:
         """
         if not box_text or len(box_text.strip()) < 3:
             return None
+        box_text = normalize_digital_devanagari(box_text)
+        if box_eng:
+            box_eng = normalize_digital_devanagari(box_eng)
             
         lines = [line.strip() for line in box_text.splitlines() if line.strip()]
         joined_text = " \n ".join(lines)
@@ -710,6 +718,7 @@ class UPFieldParser:
         """
         if not page_text or len(page_text.strip()) < 20:
             return []
+        page_text = normalize_digital_devanagari(page_text)
             
         header_meta = cls.extract_header_metadata(page_text)
         merged_meta = dict(metadata) if metadata else {}

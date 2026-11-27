@@ -9,6 +9,7 @@ import sys
 import uuid
 import shutil
 import asyncio
+import threading
 import re
 import urllib.parse
 import time
@@ -49,6 +50,8 @@ from .modules.tunnel_service import TunnelService
 from .modules.property_survey_sync import PropertySurveySync
 from .modules.license_guard import LicenseGuard
 from .modules.panchayat_service import PanchayatService
+from .modules.font_studio_service import FontStudioService, OUTPUT_FONT_PATH, BASE_FONT_PATH, GLYPHS_DIR, PHRASES_DIR
+from .modules.public_search_manager import PublicSearchManager
 
 # Initialize local SQLite master database and authentication system
 DatabaseManager._ensure_registry()
@@ -208,27 +211,29 @@ def verify_admin_access(request: Request):
 def verify_superadmin_only_access(request: Request):
     """
     Security Barrier:
-    Protects Nagar Panchayat Geographic Street & House Survey Audit Matching & Git OTA Publisher.
-    Accessible strictly to authenticated Super-Admin ('harshsamrat') or admin role with is_superadmin flag.
-    If unauthenticated local access occurs, it is only permitted if local auto-admin is allowed
-    AND require_auth_for_superadmin is explicitly disabled in security_config.json.
+    Protects Nagar Panchayat Geographic Street & House Survey Audit Matching, Git OTA Publisher,
+    and iPad Font Studio endpoints.
+    Accessible strictly to authenticated Super-Admin ('harshsamrat'), valid ADMIN_TOKEN,
+    or verified local administrator session.
     """
-    user = get_current_user_optional(request)
     client_host = request.client.host if request.client else ""
-    is_local = client_host in ("127.0.0.1", "localhost", "::1", "testclient")
-    cfg = get_security_config()
+    is_local = is_local_ip(client_host)
 
+    # 1. Direct admin token (from QR code, iPad Safari, or header)
+    token = request.headers.get("x-admin-token") or request.query_params.get("admin_token")
+    if token and token == ADMIN_TOKEN:
+        return {"username": "token_admin", "role": "admin", "is_superadmin": True}
+
+    # 2. Local desktop user running on this machine with auto-admin enabled
+    if is_local and is_local_auto_admin_allowed():
+        return {"username": "local_admin", "role": "admin", "is_superadmin": True}
+
+    # 3. Authenticated session check
+    user = get_current_user_optional(request)
     if not user:
-        token = request.headers.get("x-admin-token") or request.query_params.get("admin_token")
-        if token and token == ADMIN_TOKEN:
-            return {"username": "token_admin", "role": "admin", "is_superadmin": True}
-
-        if is_local and is_local_auto_admin_allowed() and not cfg.get("require_auth_for_superadmin", True):
-            return {"username": "local_admin", "role": "admin", "is_superadmin": True}
-
         raise HTTPException(
             status_code=401,
-            detail="सत्यापन आवश्यक है। '🚀 नया अपडेट पब्लिश करें' एवं संवेदनशील प्रशासनिक कार्यों के लिए कृपया सुपर एडमिन के रूप में लॉगिन करें।"
+            detail="सत्यापन आवश्यक है। '✍️ हस्तलिखित फ़ॉन्ट स्टूडियो' एवं संवेदनशील प्रशासनिक कार्यों के लिए कृपया सुपर एडमिन के रूप में लॉगिन करें।"
         )
 
     username = (user.get("username") or "").strip().lower()
@@ -327,6 +332,19 @@ def verify_user_access(request: Request):
     if token and token == ADMIN_TOKEN:
         return {"username": "token_admin", "role": "admin"}
 
+    # Allow valid public search token holders (master_public_search or pst_...) to view slips and stats for their token
+    pst_token = request.query_params.get("token") or request.headers.get("x-public-token")
+    if pst_token and (pst_token.startswith("pst_") or pst_token == PublicSearchManager.MASTER_TOKEN):
+        pst_status = PublicSearchManager.get_public_search_status(pst_token)
+        if pst_status.get("valid"):
+            return {
+                "username": f"public_user_{pst_token[:10]}",
+                "role": "public",
+                "assembly": pst_status.get("assembly"),
+                "db_id": pst_status.get("db_id"),
+                "token": pst_token
+            }
+
     # Allow local machine access if enabled
     if not is_public_request(request) and is_local_auto_admin_allowed():
         return {"username": "local_user", "role": "user"}
@@ -344,6 +362,23 @@ app = FastAPI(
     description="मतदाता सेवा मास्टर — मतदाता सूची PDF से Excel में बदलने वाला कनवर्टर"
 )
 
+@app.on_event("startup")
+def on_app_startup():
+    try:
+        from .modules.tunnel_service import TunnelService
+        TunnelService.start_watchdog()
+    except Exception as e:
+        print(f"[STARTUP] Error initializing tunnel watchdog: {e}")
+
+
+@app.on_event("shutdown")
+def on_app_shutdown():
+    try:
+        from .modules.tunnel_service import TunnelService
+        TunnelService.stop_tunnel()
+    except Exception:
+        pass
+
 # Enable CORS for local and tunnel accessibility with explicit allowed methods and headers
 app.add_middleware(
     CORSMiddleware,
@@ -353,7 +388,7 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "http://localhost:3000",
     ],
-    allow_origin_regex=r"https://.*\.trycloudflare\.com",
+    allow_origin_regex=r"https://.*(\.trycloudflare\.com|\.ngrok-free\.app|\.ngrok-free\.dev|\.ngrok\.app|\.ngrok\.io|\.ngrok\.dev)",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD", "PATCH"],
     allow_headers=[
@@ -369,6 +404,8 @@ app.add_middleware(
         "X-Device-Id",
         "X-Device-Name",
         "X-Device-Fp",
+        "ngrok-skip-browser-warning",
+        "Ngrok-Skip-Browser-Warning",
     ],
 )
 
@@ -381,6 +418,7 @@ async def no_cache_headers_middleware(request: Request, call_next):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+    response.headers["ngrok-skip-browser-warning"] = "true"
     return response
 
 
@@ -578,6 +616,224 @@ def api_publish_ota_release(req: PublishOtaReleaseRequest, request: Request):
     )
     log_admin_action("publish_ota_release", None, f"Published OTA release v{result.get('version')} to GitHub", username="harshsamrat")
     return result
+
+
+# ==============================================================================
+# ✍️ PERSONAL HANDWRITING FONT STUDIO (IPAD / APPLE PENCIL) FOR SUPER-ADMIN
+# ==============================================================================
+
+class SaveGlyphPayload(BaseModel):
+    char_id: str
+    image_base64: str
+
+
+class SavePhrasePayload(BaseModel):
+    phrase_id: str
+    image_base64: str
+
+
+class ActivateFontPayload(BaseModel):
+    mode: str = "custom"
+
+
+@app.get("/admin/font-studio", dependencies=[Depends(verify_superadmin_only_access)])
+def serve_font_studio_page(request: Request):
+    """
+    Super Admin Only: iPad / Apple Pencil Custom Handwriting Font Creation Studio.
+    Accessible strictly to authenticated Super-Admin ('harshsamrat') or with valid admin_token.
+    """
+    studio_file = FRONTEND_DIR / "font_studio.html"
+    if studio_file.exists():
+        return FileResponse(str(studio_file))
+    raise HTTPException(status_code=404, detail="Font Studio UI (font_studio.html) not found.")
+
+
+@app.get("/api/font-studio/connection-info", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_connection_info(request: Request):
+    """
+    Returns iPad local Wi-Fi connection URL and QR code with Super-Admin authorization token.
+    Also provides online tunnel URL if tunnel is active.
+    """
+    port = request.url.port or 8000
+    ip = FontStudioService.get_local_ip()
+    local_url = FontStudioService.get_ipad_connection_url(port=port)
+
+    tunnel_url = None
+    try:
+        t_url = TunnelService.get_tunnel_url()
+        if t_url:
+            tunnel_url = f"{t_url.rstrip('/')}/admin/font-studio?admin_token={ADMIN_TOKEN}"
+    except Exception:
+        pass
+
+    preferred_url = local_url
+    qr_code = FontStudioService.generate_ipad_qr_code(port=port, custom_url=preferred_url)
+
+    return {
+        "local_ip": ip,
+        "port": port,
+        "ipad_url": preferred_url,
+        "local_url": local_url,
+        "tunnel_url": tunnel_url,
+        "qr_code": qr_code
+    }
+
+
+@app.get("/api/font-studio/info", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_info():
+    """Returns character set list, drawn progress, and compilation metadata."""
+    return FontStudioService.get_studio_info()
+
+
+@app.post("/api/font-studio/save-glyph", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_save_glyph(payload: SaveGlyphPayload):
+    """Saves a drawn character stroke image from iPad canvas."""
+    try:
+        return FontStudioService.save_glyph_image(payload.char_id, payload.image_base64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/font-studio/clear-glyph/{char_id}", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_clear_glyph(char_id: str):
+    """Clears a previously drawn character."""
+    ok = FontStudioService.clear_glyph_image(char_id)
+    return {"success": ok}
+
+
+@app.post("/api/font-studio/compile", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_compile():
+    """Compiles drawn glyphs into 'user_handwriting.ttf' with full Devanagari shaping fallback."""
+    try:
+        res = FontStudioService.compile_custom_font()
+        log_admin_action("compile_custom_font", None, f"Compiled {res.get('compiled_glyphs', 0)} glyphs into custom font", username="harshsamrat")
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"फ़ॉन्ट कंपाइल करने में विफल: {str(e)}")
+
+
+@app.get("/api/font-studio/font.ttf")
+def api_font_studio_serve_font(v: Optional[str] = None, t: Optional[str] = None):
+    """
+    Serves the active handwriting font (User Handwriting or Base Kalam fallback)
+    with cache-busting headers for live preview and browser print rendering.
+    """
+    target = FontStudioService.get_active_font_path()
+    if not target.exists():
+        target = BASE_FONT_PATH
+
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Font file not found.")
+    return FileResponse(
+        str(target),
+        media_type="font/ttf",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS"
+        }
+    )
+
+
+@app.post("/api/font-studio/activate", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_activate(payload: ActivateFontPayload):
+    """Activates the custom handwriting font for application printouts."""
+    res = FontStudioService.set_active_handwriting_font(payload.mode)
+    log_admin_action("activate_handwriting_font", None, f"Set active handwriting font to: {payload.mode}", username="harshsamrat")
+    return res
+
+
+class SetBoldnessPayload(BaseModel):
+    boldness: str = "medium_bold"
+
+
+class SetGeminiKeyPayload(BaseModel):
+    api_key: str = ""
+
+
+@app.post("/api/font-studio/set-gemini-key", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_set_gemini_key(payload: SetGeminiKeyPayload):
+    """Saves Gemini API Key for high-accuracy multimodal vision character extraction."""
+    res = FontStudioService.set_gemini_api_key(payload.api_key)
+    log_admin_action("set_gemini_key", None, "Updated Gemini API Key for Font Studio", username="harshsamrat")
+    return res
+
+
+@app.get("/api/font-studio/gemini-status", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_gemini_status():
+    """Returns whether Gemini API Key is configured."""
+    k = FontStudioService.get_gemini_api_key()
+    return {
+        "has_key": bool(k),
+        "masked_key": f"{k[:6]}...{k[-4:]}" if len(k) > 10 else ("***" if k else ""),
+        "model": "gemini-2.0-flash",
+    }
+
+
+@app.post("/api/font-studio/set-boldness", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_set_boldness(payload: SetBoldnessPayload):
+    """Sets AI font boldness weight ('regular', 'medium_bold', 'extra_bold')."""
+    return FontStudioService.set_boldness_level(payload.boldness)
+
+
+@app.post("/api/font-studio/auto-extract-all", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_auto_extract_all():
+    """Auto-extracts individual character graphemes from the drawn notebook sentences."""
+    res = FontStudioService.auto_extract_glyphs_from_phrases()
+    log_admin_action("auto_extract_glyphs", None, f"Extracted {res.get('extracted_count', 0)} glyphs from phrases", username="harshsamrat")
+    return res
+
+
+@app.post("/api/font-studio/install-windows", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_install_windows():
+    """Installs 'user_handwriting.ttf' into Windows for MS Word, Excel, etc."""
+    res = FontStudioService.install_to_windows()
+    if not res.get("success"):
+        raise HTTPException(status_code=500, detail=res.get("message"))
+    log_admin_action("install_windows_font", None, "Installed User Handwriting font into Windows registry", username="harshsamrat")
+    return res
+
+
+@app.get("/api/font-studio/glyph-image/{char_id}")
+def api_font_studio_glyph_image(char_id: str):
+    """Serves the thumbnail preview of a drawn glyph."""
+    img_path = GLYPHS_DIR / f"{char_id}.png"
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="Glyph image not found.")
+    return FileResponse(str(img_path), media_type="image/png")
+
+
+@app.get("/api/font-studio/phrases", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_phrases():
+    """Returns list of authentic voter practice phrases with drawn status and AI stroke feedback."""
+    return FontStudioService.get_phrases_info()
+
+
+@app.post("/api/font-studio/save-phrase", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_save_phrase(payload: SavePhrasePayload):
+    """Saves a drawn practice phrase from iPad canvas and runs local AI stroke analysis."""
+    try:
+        return FontStudioService.save_phrase_image(payload.phrase_id, payload.image_base64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/font-studio/clear-phrase/{phrase_id}", dependencies=[Depends(verify_superadmin_only_access)])
+def api_font_studio_clear_phrase(phrase_id: str):
+    """Clears a previously drawn practice phrase."""
+    ok = FontStudioService.clear_phrase_image(phrase_id)
+    return {"success": ok}
+
+
+@app.get("/api/font-studio/phrase-image/{phrase_id}")
+def api_font_studio_phrase_image(phrase_id: str):
+    """Serves the preview image of a drawn practice phrase."""
+    img_path = PHRASES_DIR / f"{phrase_id}.png"
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="Phrase image not found.")
+    return FileResponse(str(img_path), media_type="image/png")
 
 
 @app.get("/activate")
@@ -806,6 +1062,10 @@ def run_extraction_job(job_id: str, start_page: Optional[int] = None, end_page: 
 
                 official_final_serial = cover_meta.get("official_final_serial")
                 official_total_voters = cover_meta.get("official_total_voters")
+
+            # In Vidhan Sabha scanning, ensure part_number matches filename if set
+            if job.part_number:
+                cover_meta["part_no"] = job.part_number
 
         actual_start = max(1, min(actual_start, total_pdf_pages))
         actual_end = max(actual_start, min(actual_end, total_pdf_pages))
@@ -1104,6 +1364,12 @@ async def upload_pdf(file: UploadFile = File(...)):
         except Exception as e:
             print(f"[WARN] Cover metadata extraction error: {e}")
             cover_meta = {}
+
+    # Vidhan Sabha Part Number: Strictly prioritize filename extraction for Vidhan Sabha
+    if not inspection.get("is_ulb"):
+        fn_part_no = OCRExtractor.extract_part_no_from_filename(safe_name)
+        if fn_part_no:
+            cover_meta["part_no"] = fn_part_no
 
     inspection["assembly"] = cover_meta.get("assembly")
     inspection["part_no"] = cover_meta.get("part_no")
@@ -1939,6 +2205,14 @@ def run_bulk_folder_scan_worker(bulk_id: str, folder_path: str, force_ocr: bool 
             inspection = PDFDetector.inspect_pdf(str(dest_path))
             cover_meta = OCRExtractor.extract_cover_metadata(str(dest_path))
 
+            # User Mandate: When scanning Vidhan Sabha PDFs in bulk, part number (भाग संख्या)
+            # must strictly and solely be taken from the PDF filename, with zero changes to scanning technique.
+            fn_part_no = OCRExtractor.extract_part_no_from_filename(pdf_p.name)
+            if fn_part_no:
+                cover_meta["part_no"] = fn_part_no
+
+            final_part = fn_part_no if fn_part_no else cover_meta.get("part_no")
+
             job = JobStatus(
                 job_id=job_id,
                 filename=safe_name,
@@ -1947,7 +2221,7 @@ def run_bulk_folder_scan_worker(bulk_id: str, folder_path: str, force_ocr: bool 
                 status="processing",
                 progress_percent=0,
                 assembly_name=cover_meta.get("assembly"),
-                part_number=cover_meta.get("part_no"),
+                part_number=final_part,
                 polling_station=cover_meta.get("polling_station"),
                 voter_list_format=inspection.get("voter_list_format", "ECI_ASSEMBLY"),
                 format_label=inspection.get("format_label", "भारत निर्वाचन आयोग (ECI विधानसभा)"),
@@ -2215,7 +2489,14 @@ def cancel_bulk_scan(bulk_id: str):
 @app.get("/api/database/stats", dependencies=[Depends(verify_user_access)])
 def get_database_stats(request: Request, db_id: Optional[str] = Query(None)):
     """Returns total voter counts, gender ratio, parts, and assembly breakdown."""
-    stats = VoterDatabase.get_stats(db_id=db_id)
+    pub_token = request.query_params.get("token") or request.headers.get("x-public-token")
+    target_db_id = db_id
+    if not target_db_id and pub_token and (pub_token.startswith("pst_") or pub_token == PublicSearchManager.MASTER_TOKEN):
+        pst_status = PublicSearchManager.get_public_search_status(pub_token)
+        if pst_status.get("valid"):
+            target_db_id = pst_status.get("db_id")
+
+    stats = VoterDatabase.get_stats(db_id=target_db_id)
     if not is_admin_or_superadmin_request(request):
         stats.pop("muslim_voters", None)
         stats.pop("muslim_percentage", None)
@@ -2394,17 +2675,31 @@ def get_voter_slip(record_id: int, request: Request, source: Optional[str] = Que
     """
     token = request.headers.get("x-admin-token") or request.query_params.get("admin_token")
     is_admin = bool(token and token == ADMIN_TOKEN)
-    
+
+    pub_token = request.query_params.get("token") or request.headers.get("x-public-token")
+    target_db_id = None
+    locked_assembly = None
     is_public = False
+
+    if pub_token and (pub_token.startswith("pst_") or pub_token == PublicSearchManager.MASTER_TOKEN):
+        pst_status = PublicSearchManager.get_public_search_status(pub_token)
+        if pst_status.get("valid"):
+            target_db_id = pst_status.get("db_id")
+            locked_assembly = pst_status.get("assembly")
+            is_public = True
+
     if not is_admin:
         if source == "public" or is_public_request(request):
             is_public = True
 
-    voter = VoterDatabase.get_voter_by_id(record_id, is_public=is_public)
+    voter = VoterDatabase.get_voter_by_id(record_id, is_public=is_public, db_id=target_db_id)
     if not voter:
         raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड नहीं मिला अथवा सार्वजनिक खोज के लिए उपलब्ध नहीं है।")
+    if locked_assembly and voter.get("assembly") and voter.get("assembly") != locked_assembly:
+        raise HTTPException(status_code=403, detail="यह रिकॉर्ड अनुमत विधान सभा से संबंधित नहीं है।")
 
-    if is_operator_request(request):
+    user = get_current_user_optional(request)
+    if is_operator_request(request) or is_public or (user and user.get("role") == "public"):
         redact_caste_from_record(voter)
 
     return {
@@ -2485,7 +2780,7 @@ def update_admin_security_settings(payload: SecuritySettingsPayload):
 def get_tunnel_status(request: Request):
     """
     Returns current online tunnel status, public search URL, and QR endpoint.
-    Uses TunnelService to inspect live cloudflared tunnel or local network fallback.
+    Uses TunnelService to inspect live cloudflared/ngrok tunnel or local network fallback.
     """
     status = TunnelService.get_status(auto_start=False)
     # If not running and request is from local admin, auto-start if possible
@@ -2497,10 +2792,43 @@ def get_tunnel_status(request: Request):
 @app.post("/api/admin/tunnel-refresh")
 def refresh_tunnel(request: Request):
     """
-    Forcibly refreshes and restarts the Cloudflare Tunnel to generate a fresh,
-    working public trycloudflare HTTPS link and QR code.
+    Forcibly refreshes and restarts the active Tunnel (Ngrok or Cloudflare) to generate a fresh,
+    working public HTTPS link and QR code.
     """
     return TunnelService.refresh_tunnel()
+
+
+class TunnelConfigRequest(BaseModel):
+    provider: str = "ngrok"
+    ngrok_authtoken: Optional[str] = None
+    ngrok_domain: Optional[str] = None
+
+
+@app.get("/api/admin/tunnel-config")
+def get_tunnel_config(request: Request):
+    """Returns current tunnel configuration and installed binary status."""
+    cfg = TunnelService.get_config()
+    from pathlib import Path
+    base_d = Path(__file__).resolve().parent.parent
+    return {
+        "status": "success",
+        "provider": cfg.get("provider", "ngrok"),
+        "has_authtoken": bool(cfg.get("ngrok_authtoken")),
+        "ngrok_domain": cfg.get("ngrok_domain", ""),
+        "ngrok_installed": (base_d / "ngrok.exe").exists(),
+        "cloudflare_installed": (base_d / "cloudflared.exe").exists()
+    }
+
+
+@app.post("/api/admin/tunnel-config")
+def update_tunnel_config(req: TunnelConfigRequest, request: Request):
+    """Saves tunnel provider configuration and restarts tunnel."""
+    res = TunnelService.save_config_and_restart(
+        provider=req.provider,
+        ngrok_authtoken=req.ngrok_authtoken,
+        ngrok_domain=req.ngrok_domain
+    )
+    return res
 
 
 @app.get("/api/portal-share-info")
@@ -2544,14 +2872,8 @@ def get_tunnel_qr_code(request: Request, url: Optional[str] = Query(None)):
 
     target_url = url
     if not target_url:
-        link_file = OUTPUT_DIR / "latest_online_link.txt"
-        if link_file.exists():
-            try:
-                content = link_file.read_text(encoding="utf-8").strip()
-                if content.startswith("http"):
-                    target_url = content if "/search" in content else f"{content.rstrip('/')}/search"
-            except Exception:
-                pass
+        status = TunnelService.get_status(auto_start=False)
+        target_url = status.get("search_url")
                 
     if not target_url:
         host = request.headers.get("host") or "127.0.0.1:8000"
@@ -2582,6 +2904,597 @@ def get_tunnel_qr_code(request: Request, url: Optional[str] = Query(None)):
         return Response(content=buf.getvalue(), media_type="image/png")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"QR कोड जनरेट करने में समस्या: {str(e)}")
+
+
+# =============================================================================
+# 🏛️ PUBLIC VIDHAN SABHA SEARCH VIA RESTRICTED QR CODE & PER-MOBILE LIMITS
+# =============================================================================
+
+class CreatePublicSearchTokenRequest(BaseModel):
+    db_id: str = "default"
+    assembly: str
+    valid_until: str  # YYYY-MM-DD or ISO
+    search_limit: int = 5
+    title: Optional[str] = None
+
+
+class SaveMasterPublicSearchRequest(BaseModel):
+    db_id: str = "default"
+    assembly: str
+    valid_until: str  # YYYY-MM-DD or ISO
+    search_limit: int = 5
+    title: Optional[str] = None
+
+
+class UpdatePublicSearchTokenRequest(BaseModel):
+    valid_until: Optional[str] = None
+    search_limit: Optional[int] = None
+    is_active: Optional[bool] = None
+    title: Optional[str] = None
+    db_id: Optional[str] = None
+    assembly: Optional[str] = None
+
+
+@app.get("/api/admin/public-search/master")
+def api_admin_public_search_get_master(request: Request):
+    """
+    Returns the unified single Master QR Code configuration generated from Ngrok.
+    Includes current selected database, Vidhan Sabha, cutoff date, search limit per device,
+    available databases list, and available assemblies list.
+    """
+    port = int(request.url.port or 8000)
+    return PublicSearchManager.get_master_config(port=port)
+
+
+@app.post("/api/admin/public-search/master")
+def api_admin_public_search_save_master(payload: SaveMasterPublicSearchRequest, request: Request):
+    """
+    Updates the single Master QR Code configuration (selected database, Vidhan Sabha, cutoff date, per-mobile limit).
+    Immediately updates the Ngrok QR code and applies to all mobile devices.
+    """
+    try:
+        port = int(request.url.port or 8000)
+        updated = PublicSearchManager.save_master_config(
+            db_id=payload.db_id,
+            assembly=payload.assembly,
+            valid_until=payload.valid_until,
+            search_limit=payload.search_limit,
+            title=payload.title,
+            port=port
+        )
+        return {"success": True, "status": "success", "master": updated}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class DeviceLimitUpdatePayload(BaseModel):
+    token: Optional[str] = None
+    device_id_or_code: str
+    add_extra: int = 5
+    reset_used: bool = False
+
+
+class RequestQuotaPayload(BaseModel):
+    token: str = "master_public_search"
+    device_id: str
+    requester_name: Optional[str] = None
+
+
+class RegisterSearcherPayload(BaseModel):
+    token: str = "master_public_search"
+    device_id: str
+    searcher_name: str
+    searcher_mobile: str
+
+
+@app.post("/api/public-search/register")
+def api_public_search_register(payload: RegisterSearcherPayload, request: Request):
+    """Registers first-time campaign QR searcher's name & 10-digit mobile number."""
+    client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
+    if "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+    user_agent = request.headers.get("user-agent", "")
+    try:
+        return PublicSearchManager.register_device_searcher(
+            token=payload.token or PublicSearchManager.MASTER_TOKEN,
+            device_id=payload.device_id,
+            searcher_name=payload.searcher_name,
+            searcher_mobile=payload.searcher_mobile,
+            ip=client_ip,
+            user_agent=user_agent
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/admin/public-search/logs", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_logs(
+    token: Optional[str] = Query(None),
+    status: str = Query("all"),
+    search: str = Query(""),
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=200)
+):
+    """Admin-only: Organized view of campaign QR searches, matched voters, and not-found names."""
+    return PublicSearchManager.get_campaign_search_logs(
+        token=token or PublicSearchManager.MASTER_TOKEN,
+        status=status,
+        search=search,
+        page=page,
+        limit=limit
+    )
+
+
+@app.get("/api/admin/public-search/logs/export", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_logs_export(
+    token: Optional[str] = Query(None),
+    status: str = Query("all"),
+    search: str = Query("")
+):
+    """Admin-only: Exports campaign search audit & not-found voter names as Excel."""
+    export_filename = f"Campaign_Search_Audit_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    export_path = str(OUTPUT_DIR / export_filename)
+    PublicSearchManager.export_campaign_search_logs_excel(
+        output_path=export_path,
+        token=token or PublicSearchManager.MASTER_TOKEN,
+        status=status,
+        search=search
+    )
+    return FileResponse(
+        export_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=export_filename
+    )
+
+
+@app.get("/api/admin/public-search/master/devices", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_master_devices(token: Optional[str] = Query(None)):
+    """Admin-only: Lists scanning devices & quota requests for per-device limit control."""
+    target = token or PublicSearchManager.MASTER_TOKEN
+    devices = PublicSearchManager.list_devices(target)
+    return {"status": "success", "devices": devices}
+
+
+@app.post("/api/admin/public-search/master/device-limit", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_update_device_limit(payload: DeviceLimitUpdatePayload):
+    """Admin-only: Increases search limit or resets quota ONLY for one specific mobile device."""
+    try:
+        target_token = (payload.token or PublicSearchManager.MASTER_TOKEN).strip()
+        res = PublicSearchManager.update_device_limit(
+            token=target_token,
+            device_id_or_code=payload.device_id_or_code,
+            add_extra=payload.add_extra,
+            reset_used=payload.reset_used
+        )
+        log_admin_action(
+            "public_search_device_limit",
+            None,
+            f"Updated limit for {res.get('short_code')}: +{payload.add_extra}, reset={payload.reset_used}",
+            username="admin"
+        )
+        return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/public-search/request-quota")
+def api_public_search_request_quota(payload: RequestQuotaPayload, request: Request):
+    """Public citizen endpoint: submits a polite quota-increase request with their mobile code."""
+    client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
+    if "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+    user_agent = request.headers.get("user-agent", "")
+    try:
+        return PublicSearchManager.request_device_quota(
+            token=payload.token or PublicSearchManager.MASTER_TOKEN,
+            device_id=payload.device_id,
+            requester_name=payload.requester_name,
+            ip=client_ip,
+            user_agent=user_agent
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/admin/public-search/assemblies")
+@app.get("/api/public-search/assemblies")
+def api_admin_public_search_assemblies(db_id: Optional[str] = Query("default")):
+    """Returns distinct Vidhan Sabha assembly constituencies in the specified database."""
+    try:
+        assemblies = PublicSearchManager.get_assemblies_for_database(db_id)
+        return {"status": "success", "assemblies": assemblies}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"विधान सभा सूची लोड करने में समस्या: {str(e)}")
+
+
+@app.post("/api/admin/public-search/create", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_create(payload: CreatePublicSearchTokenRequest, request: Request):
+    """
+    Creates a new Vidhan Sabha Public Search Token and generates QR code.
+    Restricted strictly to the selected Vidhan Sabha with fixed cutoff date and per-device search limits.
+    """
+    try:
+        user = get_current_user_optional(request)
+        created_by = user.get("username", "admin") if user else "admin"
+        port = int(request.url.port or 8000)
+        token_entry = PublicSearchManager.create_token(
+            db_id=payload.db_id,
+            assembly=payload.assembly,
+            valid_until=payload.valid_until,
+            search_limit=payload.search_limit,
+            title=payload.title,
+            created_by=created_by,
+            port=port
+        )
+        log_admin_action("create_public_search_token", None, f"Created public search token for {payload.assembly} valid until {payload.valid_until}", username=created_by)
+        return {"status": "success", "token": token_entry}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"पब्लिक QR टोकन बनाने में समस्या: {str(e)}")
+
+
+@app.get("/api/admin/public-search/list", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_list(request: Request):
+    """Lists all created public search tokens with live usage counts, scans, and days left."""
+    port = int(request.url.port or 8000)
+    tokens = PublicSearchManager.list_tokens(port=port)
+    return {"status": "success", "tokens": tokens}
+
+
+@app.get("/api/admin/public-search/details/{token}", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_details(token: str, request: Request):
+    """Returns full details and QR code for a specific public search token."""
+    port = int(request.url.port or 8000)
+    details = PublicSearchManager.get_token_details(token=token, port=port)
+    if not details:
+        raise HTTPException(status_code=404, detail="टोकन नहीं मिला।")
+    return {"status": "success", "token": details}
+
+
+@app.post("/api/admin/public-search/update/{token}", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_update(token: str, payload: UpdatePublicSearchTokenRequest):
+    """Updates database, assembly, cutoff date, search limit, active state or title of a public search token."""
+    try:
+        updated = PublicSearchManager.update_token(
+            token=token,
+            valid_until=payload.valid_until,
+            search_limit=payload.search_limit,
+            is_active=payload.is_active,
+            title=payload.title,
+            db_id=payload.db_id,
+            assembly=payload.assembly
+        )
+        return {"status": "success", "token": updated}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/admin/public-search/delete/{token}", dependencies=[Depends(verify_admin_access)])
+def api_admin_public_search_delete(token: str):
+    """Permanently revokes and removes a secondary public search token."""
+    try:
+        ok = PublicSearchManager.delete_token(token)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    if not ok:
+        raise HTTPException(status_code=404, detail="टोकन नहीं मिला।")
+    return {"status": "success", "message": "पब्लिक सर्च टोकन सफलतापूर्वक हटा दिया गया।"}
+
+
+@app.get("/api/public-search/info")
+def api_public_search_info(
+    request: Request,
+    token: str = Query(..., description="Public Search Token (pst_...)"),
+    device_id: Optional[str] = Query(None, description="Persistent Mobile Device UUID")
+):
+    """
+    Public Unauthenticated Endpoint:
+    Checks token validity, registers the scanning device, and returns remaining search count,
+    assembly, and cutoff date for prominent display on the user's mobile screen.
+    """
+    client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
+    if "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+    user_agent = request.headers.get("user-agent", "")
+
+    status = PublicSearchManager.get_public_search_status(
+        token=token,
+        device_id=device_id,
+        ip=client_ip,
+        user_agent=user_agent
+    )
+    return status
+
+
+@app.get("/api/public-search/query")
+def api_public_search_query(
+    request: Request,
+    token: str = Query(..., description="Public Search Token (pst_...)"),
+    device_id: str = Query(..., description="Persistent Mobile Device UUID"),
+    q: Optional[str] = Query(None),
+    name: Optional[str] = Query(None),
+    relation_name: Optional[str] = Query(None),
+    epic_no: Optional[str] = Query(None),
+    part_no: Optional[str] = Query(None),
+    gender: Optional[str] = Query(None),
+    house_no: Optional[str] = Query(None),
+    min_age: Optional[int] = Query(None, ge=1),
+    max_age: Optional[int] = Query(None, ge=1),
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=200)
+):
+    """
+    Public Unauthenticated Voter Search Query:
+    1. Validates token (active, not expired).
+    2. Validates per-mobile search limit and records the search.
+    3. Strictly binds search to the token's Vidhan Sabha assembly and database.
+    4. Redacts caste & religion columns for citizen privacy.
+    5. Returns matching voters and the updated remaining search count.
+    """
+    # Parameter normalization
+    q = q if isinstance(q, str) else None
+    name = name if isinstance(name, str) else None
+    relation_name = relation_name if isinstance(relation_name, str) else None
+    epic_no = epic_no if isinstance(epic_no, str) else None
+    part_no = part_no if isinstance(part_no, str) else None
+    gender = gender if isinstance(gender, str) else None
+    house_no = house_no if isinstance(house_no, str) else None
+    min_age = min_age if isinstance(min_age, int) else None
+    max_age = max_age if isinstance(max_age, int) else None
+    page = page if isinstance(page, int) else 1
+    limit = limit if isinstance(limit, int) else 50
+
+    client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
+    if "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+    user_agent = request.headers.get("user-agent", "")
+
+    # Require at least one search criterion
+    has_crit = any([
+        bool(q and q.strip()),
+        bool(name and name.strip()),
+        bool(relation_name and relation_name.strip()),
+        bool(epic_no and epic_no.strip()),
+        bool(house_no and house_no.strip()),
+        bool(part_no and part_no.strip())
+    ])
+    if not has_crit:
+        status_info = PublicSearchManager.get_public_search_status(token, device_id, client_ip, user_agent)
+        return {
+            "error": "कृपया खोजने के लिए नाम, पिता/पति का नाम या EPIC नंबर लिखें।",
+            "error_code": "EMPTY_QUERY",
+            "records": [],
+            "total_filtered": 0,
+            "total_records": 0,
+            "total_pages": 1,
+            "remaining_searches": status_info.get("remaining_searches", 0)
+        }
+
+    # Ensure first-time searcher Name & Mobile registration is completed before consuming quota
+    pre_status = PublicSearchManager.get_public_search_status(token, device_id, client_ip, user_agent)
+    if pre_status.get("valid") and not pre_status.get("searcher_registered"):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "खोज शुरू करने से पहले कृपया अपना नाम और मोबाइल नंबर दर्ज करें।",
+                "error_code": "REGISTRATION_REQUIRED",
+                "searcher_registered": False,
+                "remaining_searches": pre_status.get("remaining_searches", 0),
+                "records": [],
+                "total_filtered": 0,
+                "total_pages": 1
+            }
+        )
+
+    # Verify quota and record this search (identical/repeat queries do not deduct extra limit)
+    search_summary = next((x.strip() for x in [q, name, relation_name, epic_no, house_no, part_no] if x and x.strip()), "")
+    query_fp = PublicSearchManager.compute_query_fingerprint(
+        q=q,
+        name=name,
+        relation_name=relation_name,
+        epic_no=epic_no,
+        part_no=part_no,
+        house_no=house_no,
+        gender=gender,
+        min_age=min_age,
+        max_age=max_age
+    )
+    ok, verify_res = PublicSearchManager.record_and_verify_search(
+        token=token,
+        device_id=device_id,
+        ip=client_ip,
+        user_agent=user_agent,
+        search_query=search_summary,
+        query_fingerprint=query_fp
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": verify_res.get("error", "सर्च अनुमति अस्वीकृत।"),
+                "error_code": verify_res.get("error_code", "LIMIT_EXCEEDED"),
+                "search_limit": verify_res.get("search_limit", 5),
+                "remaining_searches": 0,
+                "records": [],
+                "total_filtered": 0,
+                "total_pages": 1
+            }
+        )
+
+    # Token is valid and quota deducted! Lock strictly to token's selected database and assembly
+    token_data = verify_res.get("token_entry") or verify_res
+    target_assembly = verify_res.get("assembly") or token_data.get("assembly")
+    target_db_id = verify_res.get("db_id") or token_data.get("db_id") or "default"
+    remaining_searches = verify_res.get("remaining_searches", 0)
+
+    # Execute search with strict assembly & database locking + public privacy flag
+    search_res = VoterDatabase.search_voters(
+        q=q,
+        name=name,
+        relation_name=relation_name,
+        epic_no=epic_no,
+        part_no=part_no,
+        assembly=target_assembly,  # FORCED server-side!
+        gender=gender,
+        house_no=house_no,
+        min_age=min_age,
+        max_age=max_age,
+        page=page,
+        limit=limit,
+        is_public=True,
+        db_id=target_db_id
+    )
+
+    # Redact caste and sensitive demographic fields
+    for r in search_res.get("records", []):
+        redact_caste_from_record(r)
+
+    # Record unlocked voter IDs so citizen can inspect family members for searched voters (0 extra quota)
+    try:
+        unlocked_ids = [int(r["id"]) for r in search_res.get("records", []) if r.get("id")]
+        if unlocked_ids:
+            PublicSearchManager.record_allowed_family_anchors(token, device_id, unlocked_ids)
+    except Exception:
+        pass
+
+    # Log persistent Admin search audit (skip pagination and duplicate repeat queries)
+    is_repeat_query = bool(verify_res.get("is_repeat_query", False))
+    if page == 1 and not is_repeat_query:
+        try:
+            PublicSearchManager.log_campaign_search(
+                token=token,
+                device_id=device_id,
+                short_code=verify_res.get("short_code", ""),
+                searcher_name=verify_res.get("searcher_name", ""),
+                searcher_mobile=verify_res.get("searcher_mobile", ""),
+                db_id=target_db_id,
+                db_name=verify_res.get("db_name") or token_data.get("db_name", ""),
+                assembly=target_assembly or "",
+                q=q,
+                name=name,
+                relation_name=relation_name,
+                epic_no=epic_no,
+                part_no=part_no,
+                house_no=house_no,
+                gender=gender,
+                min_age=min_age,
+                max_age=max_age,
+                records=search_res.get("records", []),
+                total_matches=int(search_res.get("total_filtered", 0) or 0),
+                page_no=page,
+                ip=client_ip,
+                device_label=verify_res.get("device_label", "")
+            )
+        except Exception as audit_err:
+            print(f"[WARN] Campaign search audit logging error: {audit_err}")
+
+    # Add metadata to response for live mobile UI display
+    search_res["remaining_searches"] = remaining_searches
+    search_res["is_repeat_query"] = is_repeat_query
+    search_res["search_limit"] = verify_res.get("search_limit", token_data.get("search_limit", 5))
+    search_res["assembly"] = target_assembly
+    search_res["db_id"] = target_db_id
+    search_res["short_code"] = verify_res.get("short_code", "")
+    search_res["valid_until_formatted"] = verify_res.get("valid_until_formatted") or token_data.get("valid_until_formatted", "")
+    search_res["title"] = verify_res.get("title") or token_data.get("title", "")
+    return search_res
+
+
+@app.get("/api/public-search/family")
+def api_public_search_family(
+    token: str = Query(..., description="Public Search Token"),
+    device_id: str = Query(..., description="Persistent Mobile Device UUID"),
+    voter_id: int = Query(..., description="Anchor Voter ID from user's search results")
+):
+    """
+    Public Unauthenticated Endpoint (Special Campaign QR):
+    Uses Local AI Multi-Hop Kinship Graph to list all family members of the selected voter
+    within the same part AND across other parts of the same Nagar/Gram (shown separately).
+    Does NOT consume extra search quota and blocks recursive chaining to strangers.
+    """
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(token=token, device_id=device_id, voter_id=voter_id)
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+
+    res = LocalFamilyAI.find_voter_family(
+        voter_id=voter_id,
+        db_id=target_db_id,
+        is_public=True,
+        redact_caste=True,
+        max_same_part=35,
+        max_cross_part=20,
+        include_cross_part=True,
+    )
+    if not res:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+
+    anchor_asm = (res.get("anchor_voter") or {}).get("assembly") or ""
+    if target_assembly and anchor_asm and anchor_asm != target_assembly:
+        raise HTTPException(status_code=403, detail="यह रिकॉर्ड अनुमत विधान सभा से संबंधित नहीं है।")
+
+    res["mode"] = "public_campaign"
+    res["can_chain_family"] = False
+    return res
+
+
+class PublicFamilyFeedbackPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    is_excluded: bool = True
+    scope: str = ""
+    reason: str = ""
+
+
+@app.post("/api/public-search/family/feedback")
+def api_public_search_family_feedback(payload: PublicFamilyFeedbackPayload):
+    """Allows campaign QR searchers to mark/unmark an unrelated voter in a searched voter's family list."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    try:
+        return LocalFamilyAI.record_family_feedback(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            is_excluded=payload.is_excluded,
+            db_id=auth_info.get("db_id") or "default",
+            scope=payload.scope,
+            reason=payload.reason,
+            reporter_mode="public_qr",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
 
 
@@ -2721,7 +3634,87 @@ class ExportStreetAuditRequest(BaseModel):
     unregisteredOnly: bool = False
 
 
-@app.get("/api/survey-audit/streets", dependencies=[Depends(verify_superadmin_only_access)])
+_survey_sync_lock = threading.Lock()
+_survey_sync_state = {
+    "is_syncing": False,
+    "message": "निष्क्रिय",
+    "last_result": None,
+    "error": None
+}
+
+
+def _run_survey_sync_background():
+    global _survey_sync_state
+    try:
+        _survey_sync_state["message"] = "क्लाउड से डेटा डाउनलोड एवं लोकल डेटाबेस में स्टोर किया जा रहा है..."
+        res = PropertySurveySync.download_and_cache_entire_np_data()
+        if res.get("success"):
+            _survey_sync_state["last_result"] = res
+            _survey_sync_state["error"] = None
+            _survey_sync_state["message"] = res.get("message", "स्टोर पूर्ण।")
+        else:
+            _survey_sync_state["error"] = res.get("error", "डेटा डाउनलोड विफल रहा।")
+            _survey_sync_state["message"] = "विफल"
+    except Exception as e:
+        _survey_sync_state["error"] = str(e)
+        _survey_sync_state["message"] = "त्रुटि"
+    finally:
+        _survey_sync_state["is_syncing"] = False
+
+
+@app.api_route("/api/survey-audit/local-db-status", methods=["GET", "POST"], dependencies=[Depends(verify_admin_access)])
+@app.api_route("/api/survey-audit/local-db-status/", methods=["GET", "POST"], dependencies=[Depends(verify_admin_access)])
+def get_survey_local_db_status():
+    """Returns status and record counts of the local offline survey database."""
+    meta = VoterDatabase.get_local_survey_meta()
+    return {
+        "success": True,
+        **meta,
+        "is_syncing": _survey_sync_state["is_syncing"],
+        "sync_message": _survey_sync_state["message"],
+        "sync_error": _survey_sync_state["error"],
+        "last_sync_result": _survey_sync_state["last_result"]
+    }
+
+
+@app.api_route("/api/survey-audit/download-local-db", methods=["GET", "POST"], dependencies=[Depends(verify_admin_access)])
+@app.api_route("/api/survey-audit/download-local-db/", methods=["GET", "POST"], dependencies=[Depends(verify_admin_access)])
+def download_survey_local_db():
+    """
+    Downloads the entire Nagar Panchayat dataset from cloud into local SQLite database in one go.
+    Runs asynchronously in background to prevent HTTP timeout.
+    """
+    global _survey_sync_state
+    with _survey_sync_lock:
+        if _survey_sync_state["is_syncing"]:
+            return {
+                "success": True,
+                "status": "already_running",
+                "message": "डेटा स्टोर करने की प्रक्रिया पहले से चल रही है। कृपया प्रतीक्षा करें।"
+            }
+        _survey_sync_state["is_syncing"] = True
+        _survey_sync_state["error"] = None
+        _survey_sync_state["message"] = "डाउनलोड प्रक्रिया शुरू हो रही है..."
+
+        t = threading.Thread(target=_run_survey_sync_background, daemon=True)
+        t.start()
+
+    return {
+        "success": True,
+        "status": "started",
+        "message": "क्लाउड से सम्पूर्ण डेटा डाउनलोड कर लोकल डेटाबेस में स्टोर करने की प्रक्रिया शुरू हो गई है।"
+    }
+
+
+@app.api_route("/api/survey-audit/clear-local-db", methods=["GET", "POST"], dependencies=[Depends(verify_admin_access)])
+@app.api_route("/api/survey-audit/clear-local-db/", methods=["GET", "POST"], dependencies=[Depends(verify_admin_access)])
+def clear_survey_local_db():
+    """Clears local survey tables."""
+    VoterDatabase.clear_local_survey_data()
+    return {"success": True, "message": "लोकल सर्वे डेटाबेस सफलतापूर्वक खाली कर दिया गया।"}
+
+
+@app.get("/api/survey-audit/streets", dependencies=[Depends(verify_admin_access)])
 def get_survey_streets():
     """Fetches unique zones, wards and streets from NPPropertyServey."""
     res = PropertySurveySync.fetch_streets()
@@ -2730,7 +3723,7 @@ def get_survey_streets():
     return res
 
 
-@app.get("/api/survey-audit/street-voters", dependencies=[Depends(verify_superadmin_only_access)])
+@app.get("/api/survey-audit/street-voters", dependencies=[Depends(verify_admin_access)])
 def audit_street_voters(
     street: Optional[str] = Query(None, description="भौगोलिक गली का नाम (ऐच्छिक/ALL)"),
     zone: Optional[str] = Query(None, description="ज़ोन संख्या (वैकल्पिक/ALL)"),
@@ -2771,7 +3764,7 @@ class MapMemberVoterRequest(BaseModel):
     notes: Optional[str] = None
 
 
-@app.get("/api/voters/by-house", dependencies=[Depends(verify_superadmin_only_access)])
+@app.get("/api/voters/by-house", dependencies=[Depends(verify_admin_access)])
 def get_voters_by_house(
     house_no: str = Query(..., description="मकान संख्या"),
     part_no: Optional[str] = Query(None, description="मतदान केंद्र भाग संख्या (वैकल्पिक/ALL)")
@@ -2786,7 +3779,7 @@ def get_voters_by_house(
     }
 
 
-@app.get("/api/voters/distinct-parts", dependencies=[Depends(verify_superadmin_only_access)])
+@app.get("/api/voters/distinct-parts", dependencies=[Depends(verify_admin_access)])
 def get_distinct_parts():
     """Returns all distinct parts in the database with voter counts for smart dropdowns."""
     parts = VoterDatabase.get_distinct_parts()
@@ -2797,7 +3790,7 @@ def get_distinct_parts():
     }
 
 
-@app.get("/api/survey-audit/search-voter-candidate", dependencies=[Depends(verify_superadmin_only_access)])
+@app.get("/api/survey-audit/search-voter-candidate", dependencies=[Depends(verify_admin_access)])
 def search_voter_candidate(
     q: Optional[str] = Query(None, description="खोज हेतु नाम, EPIC, सम्बन्धी या मकान"),
     name: Optional[str] = Query(None, description="मतदाता का नाम"),
@@ -2840,7 +3833,7 @@ class AutoMapFamilyLocalAIRequest(BaseModel):
     overwrite_existing: bool = False
 
 
-@app.post("/api/survey-audit/auto-map-family-local-ai", dependencies=[Depends(verify_superadmin_only_access)])
+@app.post("/api/survey-audit/auto-map-family-local-ai", dependencies=[Depends(verify_admin_access)])
 def auto_map_family_local_ai(req: AutoMapFamilyLocalAIRequest):
     """
     Applies Local AI Household Kinship and Phonetic Matching to auto-map all eligible
@@ -2861,7 +3854,7 @@ def auto_map_family_local_ai(req: AutoMapFamilyLocalAIRequest):
         raise HTTPException(status_code=500, detail=f"लोकल AI मैपिंग में आंतरिक त्रुटि: {str(e)}")
 
 
-@app.post("/api/survey-audit/map-member-voter", dependencies=[Depends(verify_superadmin_only_access)])
+@app.post("/api/survey-audit/map-member-voter", dependencies=[Depends(verify_admin_access)])
 def map_survey_member_to_voter(req: MapMemberVoterRequest):
     """Maps an NPPropertyServey family member to a voter list record."""
     try:
@@ -2887,24 +3880,25 @@ def map_survey_member_to_voter(req: MapMemberVoterRequest):
         raise HTTPException(status_code=500, detail=f"मैपिंग सेव करने में त्रुटि: {str(e)}")
 
 
-@app.delete("/api/survey-audit/map-member-voter", dependencies=[Depends(verify_superadmin_only_access)])
+@app.delete("/api/survey-audit/map-member-voter", dependencies=[Depends(verify_admin_access)])
 def delete_survey_member_voter_mapping(
     family_id: str = Query(..., description="NPPropertyServey family id"),
-    member_id: str = Query(..., description="NPPropertyServey member id")
+    member_id: str = Query(..., description="NPPropertyServey member id"),
+    member_name: Optional[str] = Query(None, description="Optional member name")
 ):
-    """Removes a member-to-voter mapping."""
-    success = VoterDatabase.delete_member_voter_mapping(family_id=family_id, member_id=member_id)
+    """Removes a member-to-voter mapping and marks explicit unmatched override."""
+    success = VoterDatabase.delete_member_voter_mapping(family_id=family_id, member_id=member_id, member_name=member_name)
     # Attempt delete on NPPropertyServey
     np_del_res = PropertySurveySync.delete_mapping_from_np_survey(family_id=family_id, member_id=member_id)
     return {
         "success": True,
-        "message": "मैपिंग सफलतापूर्वक हटा दी गई।",
+        "message": "मैपिंग सफलतापूर्वक हटा दी गई एवं सदस्य को अपंजीकृत के रूप में सुरक्षित किया गया।",
         "deleted": success,
         "np_sync": np_del_res
     }
 
 
-@app.get("/api/survey-audit/house-mappings", dependencies=[Depends(verify_superadmin_only_access)])
+@app.get("/api/survey-audit/house-mappings", dependencies=[Depends(verify_admin_access)])
 def get_survey_house_mappings(
     family_id: str = Query(..., description="NPPropertyServey family id")
 ):
@@ -2920,13 +3914,95 @@ def get_survey_house_mappings(
 
 @app.get("/api/database/voter/{record_id}", dependencies=[Depends(verify_user_access)])
 def get_database_voter(record_id: int, request: Request):
-    """Retrieves full details of a voter record by ID for viewing/editing. Redacts caste for operators."""
-    voter = VoterDatabase.get_voter_by_id(record_id, is_public=False)
+    """Retrieves full details of a voter record by ID for viewing/editing. Redacts caste for operators/public users."""
+    is_public = is_public_request(request)
+    voter = VoterDatabase.get_voter_by_id(record_id, is_public=is_public)
     if not voter:
         raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड नहीं मिला।")
-    if is_operator_request(request):
+    user = get_current_user_optional(request)
+    if is_operator_request(request) or is_public or (user and user.get("role") == "public"):
         redact_caste_from_record(voter)
     return {"status": "success", "data": voter}
+
+
+@app.get("/api/database/voter/{voter_id}/family")
+def api_get_voter_family_authenticated(
+    voter_id: int,
+    request: Request,
+    db_id: Optional[str] = Query(None),
+    include_cross_part: bool = Query(True),
+    auth_user: dict = Depends(verify_user_access)
+):
+    """
+    Authenticated Endpoint (Logged-in Users, Operators & Admin):
+    Finds any voter's entire family via Local AI across same part AND across other parts of the same Nagar/Gram.
+    Supports viewing any person's family without quota restriction and allows chaining across members.
+    Rejects campaign QR public tokens so anchor/assembly/privacy boundaries are strictly enforced.
+    """
+    from .modules.family_ai import LocalFamilyAI
+
+    if not auth_user or auth_user.get("role") == "public":
+        raise HTTPException(
+            status_code=403,
+            detail="अभियान QR टोकन से सीधे डेटाबेस परिवार खोज प्रतिबंधित है; कृपया अभियान खोज परिणाम से ही परिवार देखें।"
+        )
+
+    is_pub = is_public_request(request)
+    redact_caste = bool(is_operator_request(request) or is_pub)
+
+    res = LocalFamilyAI.find_voter_family(
+        voter_id=voter_id,
+        db_id=db_id,
+        is_public=is_pub,
+        redact_caste=redact_caste,
+        max_same_part=45,
+        max_cross_part=30,
+        include_cross_part=include_cross_part,
+    )
+    if not res:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड नहीं मिला।")
+
+    res["status"] = "success"
+    res["mode"] = "authenticated"
+    res["can_chain_family"] = True
+    return res
+
+
+class AuthFamilyFeedbackPayload(BaseModel):
+    target_voter_id: int
+    is_excluded: bool = True
+    db_id: Optional[str] = None
+    scope: str = ""
+    reason: str = ""
+
+
+@app.post("/api/database/voter/{voter_id}/family/feedback")
+def api_database_voter_family_feedback(
+    voter_id: int,
+    payload: AuthFamilyFeedbackPayload,
+    auth_user: dict = Depends(verify_user_access)
+):
+    """Allows logged-in users, operators, and admin to exclude/restore a voter in any family list for future AI learning."""
+    from .modules.family_ai import LocalFamilyAI
+
+    if not auth_user or auth_user.get("role") == "public":
+        raise HTTPException(
+            status_code=403,
+            detail="अभियान QR टोकन से सीधे डेटाबेस फ़ीडबैक प्रतिबंधित है।"
+        )
+
+    try:
+        return LocalFamilyAI.record_family_feedback(
+            anchor_voter_id=voter_id,
+            target_voter_id=payload.target_voter_id,
+            is_excluded=payload.is_excluded,
+            db_id=payload.db_id,
+            scope=payload.scope,
+            reason=payload.reason,
+            reporter_mode=auth_user.get("role", "user"),
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
 
 @app.post("/api/database/add", dependencies=[Depends(verify_operator_or_admin_access)])
@@ -4976,7 +6052,7 @@ class SurveyExportRequest(BaseModel):
     filter_mode: str = "all"  # 'all', 'unregistered_only', 'form6_18', 'form6_17'
 
 
-@app.post("/api/survey-audit/export-excel", dependencies=[Depends(verify_superadmin_only_access)])
+@app.post("/api/survey-audit/export-excel", dependencies=[Depends(verify_admin_access)])
 def export_survey_audit_excel(payload: SurveyExportRequest):
     """
     Exports comprehensive 3-sheet street voter audit & Form 6 field register (.xlsx):
@@ -5533,24 +6609,11 @@ def run_panchayat_extraction_job(
             job["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] 📋 लागू प्रशासनिक विवरण: निकाय: {final_body_name} | वार्ड: {final_ward_no} ({final_ward_name or '-'}) | भाग सं०: {final_part_no} | मतदान स्थल: {final_pb or final_ps or '-'}")
 
         if ocr_available:
-            job["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] ⚡ उच्च क्वालिटी AI ऑटो-स्कैन (300 DPI Micro-OCR) सक्रिय है - मूल इमेज से शत-प्रतिशत शुद्ध टेक्स्ट निष्कर्षण।")
+            job["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] ⚡ विधानसभा-स्तरीय उच्च क्वालिटी AI स्कैन (Super-Res OCR + Otsu + DualPass वर्तनी सुधार) सक्रिय है।")
 
-        all_voters_list = []
-        serial_counter = 1
-        running_meta = dict(cover_meta)
-        if part_no:
-            running_meta["part_no"] = part_no
-        if ward_no:
-            running_meta["ward_no"] = ward_no
-
-        for p_idx in range(total_pages):
+        # Resolve per-page metadata upfront so multi-core workers remain completely thread-safe
+        def _resolve_page_meta(p_idx: int) -> Dict[str, Any]:
             page_no = p_idx + 1
-            job["pages_done"] = page_no
-            pct = 5 + int((page_no / total_pages) * 85)
-            job["progress_pct"] = pct
-            job["message"] = f"पृष्ठ {page_no} / {total_pages} प्रोसेस हो रहा है..."
-
-            # Resolve page-specific part configuration if multi-part config provided
             matching_part = None
             if parts_config:
                 for b in parts_config:
@@ -5564,88 +6627,184 @@ def run_panchayat_extraction_job(
                         continue
 
             if matching_part:
-                page_part = str(matching_part.get("part_no") or "").strip() or final_part_no
-                page_ward = str(matching_part.get("ward_no") or "").strip() or final_ward_no
-                page_ward_name = str(matching_part.get("ward_name") or "").strip() or final_ward_name
-                page_ps = str(matching_part.get("polling_station") or "").strip() or final_ps
-                page_pb = str(matching_part.get("polling_booth") or "").strip() or final_pb
-                page_moh = str(matching_part.get("mohalla") or "").strip() or final_moh
+                p_part = str(matching_part.get("part_no") or "").strip() or final_part_no
+                p_ward = str(matching_part.get("ward_no") or "").strip() or final_ward_no
+                p_ward_name = str(matching_part.get("ward_name") or "").strip() or final_ward_name
+                p_ps = str(matching_part.get("polling_station") or "").strip() or final_ps
+                p_pb = str(matching_part.get("polling_booth") or "").strip() or final_pb
+                p_moh = str(matching_part.get("mohalla") or "").strip() or final_moh
             else:
-                page_part = part_no or running_meta.get("part_no") or final_part_no
-                page_ward = ward_no or running_meta.get("ward_no") or final_ward_no
-                page_ward_name = ward_name or running_meta.get("ward_name") or final_ward_name
-                page_ps = polling_station or running_meta.get("polling_station") or final_ps
-                page_pb = polling_booth or running_meta.get("polling_booth") or final_pb
-                page_moh = mohalla or running_meta.get("mohalla") or final_moh
+                p_part = part_no or cover_meta.get("part_no") or final_part_no
+                p_ward = ward_no or cover_meta.get("ward_no") or final_ward_no
+                p_ward_name = ward_name or cover_meta.get("ward_name") or final_ward_name
+                p_ps = polling_station or cover_meta.get("polling_station") or final_ps
+                p_pb = polling_booth or cover_meta.get("polling_booth") or final_pb
+                p_moh = mohalla or cover_meta.get("mohalla") or final_moh
 
-            page_meta_for_extract = dict(running_meta)
-            page_meta_for_extract["part_no"] = page_part
-            page_meta_for_extract["ward_no"] = page_ward
-            page_meta_for_extract["ward_name"] = page_ward_name
-            page_meta_for_extract["polling_station"] = page_ps
-            page_meta_for_extract["polling_booth"] = page_pb
-            page_meta_for_extract["mohalla"] = page_moh
+            meta = dict(cover_meta)
+            meta["part_no"] = p_part
+            meta["ward_no"] = p_ward
+            meta["ward_name"] = p_ward_name
+            meta["polling_station"] = p_ps
+            meta["polling_booth"] = p_pb
+            meta["mohalla"] = p_moh
+            return meta
+
+        set_safe_process_priority()
+        NUM_PAGE_WORKERS = get_optimal_scanning_workers(total_pages)
+        job["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] 🚀 मल्टी-कोर प्रोसेसिंग: {NUM_PAGE_WORKERS} समानांतर वर्कर्स (विधानसभा इंजन समान गति व सटीकता)")
+
+        def _extract_panchayat_page(p_idx: int):
+            page_meta_for_extract = _resolve_page_meta(p_idx)
+            est_serial = p_idx * 98 + 1
+            use_ocr_mode = (engine == "ocr") or requires_ocr
 
             p_res = None
-            if engine == "ocr" and ocr_available:
+            if is_ulb or engine == "ulb":
+                if use_ocr_mode and ocr_available:
+                    from backend.modules.ulb_scanner_ai import ULBScannedPageExtractor
+                    p_res = ULBScannedPageExtractor.process_scanned_page(
+                        pdf_path=pdf_path,
+                        page_index=p_idx,
+                        metadata=page_meta_for_extract,
+                        expected_page_start_serial=est_serial
+                    )
+                else:
+                    p_res = ULBExtractor.process_page(
+                        pdf_path,
+                        p_idx,
+                        metadata=page_meta_for_extract,
+                        parallel_cells=(NUM_PAGE_WORKERS == 1)
+                    )
+                    if (not p_res or not p_res.voters) and ocr_available:
+                        from backend.modules.ulb_scanner_ai import ULBScannedPageExtractor
+                        p_res = ULBScannedPageExtractor.process_scanned_page(
+                            pdf_path=pdf_path,
+                            page_index=p_idx,
+                            metadata=page_meta_for_extract,
+                            expected_page_start_serial=est_serial
+                        )
+            elif use_ocr_mode and ocr_available:
                 p_res = OCRExtractor.process_page_ocr(
-                    pdf_path, p_idx, current_serial=serial_counter, total_pages=total_pages
+                    pdf_path, p_idx, current_serial=(p_idx * 30 + 1), total_pages=total_pages,
+                    parallel_columns=(NUM_PAGE_WORKERS == 1)
                 )
-            elif is_ulb or engine == "ulb":
-                p_res = ULBExtractor.process_page(pdf_path, p_idx, metadata=page_meta_for_extract)
             else:
-                p_res = DigitalVoterExtractor.process_page(pdf_path, p_idx, current_serial=serial_counter)
-                if (not p_res or not p_res.voters) and ocr_available and requires_ocr:
+                p_res = DigitalVoterExtractor.process_page(pdf_path, p_idx, current_serial=(p_idx * 30 + 1))
+                if (not p_res or not p_res.voters) and ocr_available:
                     p_res = OCRExtractor.process_page_ocr(
-                        pdf_path, p_idx, current_serial=serial_counter, total_pages=total_pages
+                        pdf_path, p_idx, current_serial=(p_idx * 30 + 1), total_pages=total_pages,
+                        parallel_columns=(NUM_PAGE_WORKERS == 1)
                     )
+            return p_idx, p_res, page_meta_for_extract
 
-            if p_res and p_res.voters:
-                page_voter_count = len(p_res.voters)
+        page_results: Dict[int, Tuple[Any, Dict[str, Any]]] = {}
+        pages_done = 0
+        running_voters_est = 0
 
-                # Check if this page introduced a new part number or ward from header if not in explicit parts_config
-                first_v = p_res.voters[0]
-                new_part = getattr(first_v, "part_no", None)
-                if not parts_config and not part_no and new_part and new_part != running_meta.get("part_no"):
-                    running_meta["part_no"] = new_part
-                    if getattr(first_v, "polling_booth", None):
-                        running_meta["polling_booth"] = getattr(first_v, "polling_booth")
-                    if getattr(first_v, "polling_station", None):
-                        running_meta["polling_station"] = getattr(first_v, "polling_station")
-                    if getattr(first_v, "ward_no", None):
-                        running_meta["ward_no"] = getattr(first_v, "ward_no")
-                    if getattr(first_v, "ward_name", None):
-                        running_meta["ward_name"] = getattr(first_v, "ward_name")
-                    if getattr(first_v, "mohalla", None):
-                        running_meta["mohalla"] = getattr(first_v, "mohalla")
-                    job["logs"].append(
-                        f"[{datetime.now().strftime('%H:%M:%S')}] 📍 नया भाग/अनुभाग पहचाना गया (पृष्ठ {page_no}): भाग सं० {new_part} | वार्ड {running_meta.get('ward_no', '')} | मतदान स्थल: {running_meta.get('polling_booth') or running_meta.get('polling_station')}"
-                    )
+        with concurrent.futures.ThreadPoolExecutor(max_workers=NUM_PAGE_WORKERS) as page_ex:
+            futures = {page_ex.submit(_extract_panchayat_page, idx): idx for idx in range(total_pages)}
+            for fut in concurrent.futures.as_completed(futures):
+                p_idx, p_res, p_meta = fut.result()
+                page_results[p_idx] = (p_res, p_meta)
+                pages_done += 1
+                v_cnt = len(p_res.voters) if (p_res and p_res.voters) else 0
+                running_voters_est += v_cnt
+                job["pages_done"] = pages_done
+                job["progress_pct"] = 5 + int((pages_done / max(1, total_pages)) * 82)
+                job["voters_extracted"] = running_voters_est
+                job["message"] = f"पृष्ठ {pages_done} / {total_pages} प्रोसेस पूर्ण (अनुमानित: {running_voters_est} मतदाता)"
 
-                for v in p_res.voters:
-                    v_dict = {
-                        "serial_no": v.serial_no or serial_counter,
-                        "name": v.name,
-                        "relation_type": v.relation_type or "पिता",
-                        "relation_name": getattr(v, "relation_name", None) or getattr(v, "father_name", ""),
-                        "house_no": v.house_no,
-                        "age": v.age,
-                        "gender": v.gender,
-                        "epic_no": "",  # SEC UP / Nagar Nikay / Panchayat lists do not have EPIC numbers
-                        "polling_station": page_ps or getattr(v, "polling_station", "") or final_ps,
-                        "polling_booth": page_pb or getattr(v, "polling_booth", "") or final_pb,
-                        "part_no": page_part,
-                        "ward_no": page_ward,
-                        "ward_name": page_ward_name,
-                        "mohalla": page_moh or getattr(v, "mohalla", "") or getattr(v, "section_no", "") or final_moh,
-                        "section_no": page_moh or getattr(v, "mohalla", "") or getattr(v, "section_no", "") or final_moh,
-                        "page_no": page_no
-                    }
-                    all_voters_list.append(v_dict)
-                    serial_counter += 1
+        # Assemble voters deterministically in ascending page order and resolve multi-part metadata cleanly
+        all_voter_objs: List[VoterRecord] = []
+        running_meta = dict(cover_meta)
+        if part_no:
+            running_meta["part_no"] = part_no
+        if ward_no:
+            running_meta["ward_no"] = ward_no
 
-                job["voters_extracted"] = len(all_voters_list)
-                job["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] पृष्ठ {page_no}: {page_voter_count} मतदाता निकाले गए (भाग सं०: {page_part}, कुल: {len(all_voters_list)})")
+        for p_idx in range(total_pages):
+            page_no = p_idx + 1
+            p_res, p_meta = page_results.get(p_idx, (None, _resolve_page_meta(p_idx)))
+            if not p_res or not p_res.voters:
+                continue
+
+            # Filter out invalid/phantom border rows identically to Vidhan Sabha
+            page_genuine = [v for v in p_res.voters if is_genuine_voter(v)]
+            if not page_genuine:
+                continue
+
+            first_v = page_genuine[0]
+            new_part = getattr(first_v, "part_no", None)
+            if not parts_config and not part_no and new_part and new_part != running_meta.get("part_no"):
+                running_meta["part_no"] = new_part
+                for attr in ("polling_booth", "polling_station", "ward_no", "ward_name", "mohalla"):
+                    if getattr(first_v, attr, None):
+                        running_meta[attr] = getattr(first_v, attr)
+                job["logs"].append(
+                    f"[{datetime.now().strftime('%H:%M:%S')}] 📍 नया भाग/अनुभाग पहचाना गया (पृष्ठ {page_no}): भाग सं० {new_part} | वार्ड {running_meta.get('ward_no', '')} | मतदान स्थल: {running_meta.get('polling_booth') or running_meta.get('polling_station')}"
+                )
+
+            eff_part = p_meta.get("part_no") if parts_config else (part_no or running_meta.get("part_no") or p_meta.get("part_no") or final_part_no)
+            eff_ward = p_meta.get("ward_no") if parts_config else (ward_no or running_meta.get("ward_no") or final_ward_no)
+            eff_ward_name = p_meta.get("ward_name") if parts_config else (ward_name or running_meta.get("ward_name") or final_ward_name)
+            eff_ps = p_meta.get("polling_station") if parts_config else (polling_station or running_meta.get("polling_station") or final_ps)
+            eff_pb = p_meta.get("polling_booth") if parts_config else (polling_booth or running_meta.get("polling_booth") or final_pb)
+            eff_moh = p_meta.get("mohalla") if parts_config else (mohalla or running_meta.get("mohalla") or final_moh)
+
+            for v in page_genuine:
+                v.part_no = eff_part
+                v.ward_no = eff_ward
+                v.ward_name = eff_ward_name
+                v.polling_station = eff_ps or getattr(v, "polling_station", "") or final_ps
+                v.polling_booth = eff_pb or getattr(v, "polling_booth", "") or final_pb
+                v.mohalla = eff_moh or getattr(v, "mohalla", "") or getattr(v, "section_no", "") or final_moh
+                v.section_no = v.mohalla
+                v.page_no = page_no
+                all_voter_objs.append(v)
+
+            job["logs"].append(f"[{datetime.now().strftime('%H:%M:%S')}] पृष्ठ {page_no}: {len(page_genuine)} मतदाता निकाले गए (भाग सं०: {eff_part})")
+
+        # Vidhan Sabha Parity Post-Processing: DualPassErrorCorrector (दोहरी AI वर्तनी व त्रुटि सुधार जाँच)
+        job["progress_pct"] = 89
+        job["message"] = "लोकल AI द्वारा दोहरी वर्तनी व त्रुटि सुधार (Dual-Pass Spell Check) जारी है..."
+        dual_summary = DualPassErrorCorrector.process_records_dual_pass(all_voter_objs)
+        all_voter_objs = [v for v in dual_summary["records"] if is_genuine_voter(v)]
+
+        perfect_cnt = dual_summary.get("perfect_first_pass", len(all_voter_objs))
+        corrected_cnt = dual_summary.get("errors_corrected", 0)
+        job["perfect_first_pass"] = perfect_cnt
+        job["errors_corrected"] = corrected_cnt
+        job["corrections_detail"] = dual_summary.get("corrections_detail", [])
+        job["logs"].append(
+            f"[{datetime.now().strftime('%H:%M:%S')}] 🧠 लोकल AI दोहरी जाँच पूर्ण: {perfect_cnt} रिकॉर्ड्स शत-प्रतिशत शुद्ध | {corrected_cnt} रिकॉर्ड्स में वर्तनी/त्रुटि स्वतः सुधारी गई।"
+        )
+
+        all_voters_list = []
+        serial_counter = 1
+        for v in all_voter_objs:
+            v_dict = {
+                "serial_no": getattr(v, "serial_no", None) or serial_counter,
+                "name": v.name,
+                "relation_type": v.relation_type or "पिता",
+                "relation_name": getattr(v, "relation_name", None) or getattr(v, "father_name", "") or "",
+                "house_no": v.house_no or "",
+                "age": v.age,
+                "gender": v.gender or "पुरुष",
+                "epic_no": "",  # SEC UP / Nagar Nikay / Panchayat lists do not contain EPIC numbers
+                "polling_station": getattr(v, "polling_station", "") or final_ps,
+                "polling_booth": getattr(v, "polling_booth", "") or final_pb,
+                "part_no": getattr(v, "part_no", "") or final_part_no,
+                "ward_no": getattr(v, "ward_no", "") or final_ward_no,
+                "ward_name": getattr(v, "ward_name", "") or final_ward_name,
+                "mohalla": getattr(v, "mohalla", "") or final_moh,
+                "section_no": getattr(v, "section_no", "") or final_moh,
+                "page_no": getattr(v, "page_no", 1) or 1
+            }
+            all_voters_list.append(v_dict)
+            serial_counter += 1
+
+        job["voters_extracted"] = len(all_voters_list)
 
         job["progress_pct"] = 92
         job["message"] = "मतदाताओं को पंचायत डेटाबेस (panchayat_voters) में सहेजा जा रहा है..."
@@ -6143,6 +7302,85 @@ async def export_panchayat_dual_voters(req: ExportDualVotersRequest, request: Re
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/panchayat/nikay-parts")
+async def get_panchayat_nikay_parts(request: Request):
+    """Returns available Nikay parts, wards, and bodies for register selection."""
+    verify_admin_access(request)
+    try:
+        return PanchayatService.get_distinct_nikay_parts()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/panchayat/part-comparison-register")
+async def get_panchayat_part_comparison_register(
+    request: Request,
+    part_no: str = Query(..., description="Nagar Nikay Part Number"),
+    body_name: Optional[str] = Query(None),
+    ward_no: Optional[str] = Query(None),
+    filter_status: Optional[str] = Query("all", description="all | matched | unmatched | duplicate"),
+    search: Optional[str] = Query(None, description="Live text and phonetic search query")
+):
+    """
+    Returns matched register for the selected Nagar Nikay Part against Vidhan Sabha Master Roll.
+    Includes phonetic Local AI matching, 5-year age tolerance, intra-Nikay phonetic duplicate clustering,
+    and 1-to-1 Vidhan Sabha vote locking.
+    """
+    verify_admin_access(request)
+    try:
+        res = PanchayatService.get_nikay_part_matched_register(
+            part_no=part_no,
+            body_name=body_name,
+            ward_no=ward_no,
+            filter_status=filter_status,
+            search=search
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ExportPartComparisonRequest(BaseModel):
+    part_no: str
+    body_name: Optional[str] = None
+    ward_no: Optional[str] = None
+    filter_status: Optional[str] = "all"
+    search: Optional[str] = None
+
+
+@app.post("/api/panchayat/export-part-comparison-excel")
+async def export_panchayat_part_comparison_excel(req: ExportPartComparisonRequest, request: Request):
+    """Exports Nikay Part vs Vidhan Sabha comparison register to styled Excel file."""
+    verify_admin_access(request)
+    try:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        body_tag = f"_{req.body_name.replace(' ', '_')}" if req.body_name else ""
+        part_tag = f"_Part{req.part_no}" if req.part_no else ""
+        out_filename = f"Nikay_VS_Register{body_tag}{part_tag}_{timestamp}.xlsx"
+        output_file = OUTPUT_DIR / out_filename
+
+        PanchayatService.generate_part_comparison_excel(
+            output_path=str(output_file),
+            part_no=req.part_no,
+            body_name=req.body_name,
+            ward_no=req.ward_no,
+            filter_status=req.filter_status
+        )
+
+        encoded_filename = urllib.parse.quote(out_filename)
+        return FileResponse(
+            path=str(output_file),
+            filename=out_filename,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"
+            }
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 
 class PanchayatBulkUpdateRequest(BaseModel):

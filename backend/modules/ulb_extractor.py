@@ -56,21 +56,39 @@ class ULBExtractor:
                 sample_text += " " + doc[p_idx].get_text("text")
             doc.close()
 
-            ulb_keywords = [
-                "नगर पंचायत", "नगर पालिका", "नगर निगम", "नगरीय निकाय",
-                "निकाय का नाम", "वाड[", "वार्ड", "मतदान केंद्र",
-                "मतदा“ केÛġ", "भाग संÉ™ा", "भाग संख्या", "राज्य निर्वाचन आयोग",
-                "साहूकारा", "मोहल्ले के नाम", "अन्तिम प्रकाशन सूची"
-            ]
-
-            match_count = sum(1 for kw in ulb_keywords if kw in sample_text)
-            if match_count >= 2:
+            # Check if SEC UP tabular headers exist (authoritative ULB/Panchayat table indicator)
+            has_sec_table = (
+                ("क्र०सं०" in sample_text or "Đ०सं०" in sample_text or "Đ०\xa0ं०" in sample_text or "Đ० ं०" in sample_text)
+                and ("मकान" in sample_text or "मका“" in sample_text or "म ‘ा“" in sample_text)
+                and ("निर्वाचक" in sample_text or "Ǔ“वा[चक" in sample_text)
+            )
+            if has_sec_table:
                 return True
 
-            # Check if tabular headers exist
-            if ("क्र०सं०" in sample_text or "Đ०सं०" in sample_text or "Đ० ं०" in sample_text) and \
-               ("मकान" in sample_text or "मका“" in sample_text or "म ‘ा“" in sample_text) and \
-               ("निर्वाचक" in sample_text or "Ǔ“वा[चक" in sample_text):
+            # Explicit municipal / SEC UP keywords (excludes generic ECI words like "भाग संख्या" or "वार्ड" alone)
+            strong_ulb_keywords = [
+                "नगर पंचायत", "नगर पालिका", "नगर निगम", "नगरीय निकाय",
+                "निकाय का नाम", "वाड[", "मतदा“ केÛġ", "भाग संÉ™ा",
+                "राज्य निर्वाचन आयोग", "मोहल्ले के नाम", "अन्तिम प्रकाशन सूची"
+            ]
+            strong_matches = sum(1 for kw in strong_ulb_keywords if kw in sample_text)
+
+            # ECI Legislative Assembly (Vidhan Sabha) markers:
+            # Urban ECI Assembly rolls legitimately have both "भाग संख्या" and section names like "1-वार्ड नं. 5".
+            eci_assembly_markers = [
+                "विधानसभा निर्वाचन क्षेत्र", "विधान सभा निर्वाचन क्षेत्र",
+                "संसदीय निर्वाचन क्षेत्र", "पुनरीक्षण का विवरण",
+                "निर्वाचक रजिस्ट्रीकरण अधिकारी", "प्रारम्भिक क्रम संख्या",
+                "विशेष गहन पुनरीक्षण", "अनुभाग संख्या और नाम", "मतदान स्थल का विवरण"
+            ]
+            is_eci_assembly = any(kw in sample_text for kw in eci_assembly_markers)
+
+            if is_eci_assembly and strong_matches == 0:
+                return False
+
+            if strong_matches >= 2:
+                return True
+            if strong_matches >= 1 and ("वार्ड" in sample_text or "मतदान केंद्र" in sample_text):
                 return True
 
         except Exception:
@@ -92,14 +110,35 @@ class ULBExtractor:
             name = re.sub(rf'([\u0900-\u097F]{{2,}})({suf})(?=$|\s)', r'\1 \2', name)
         return re.sub(r'\s+', ' ', name).strip()
 
+    @staticmethod
+    def has_legacy_sec_glyphs(text: str) -> bool:
+        """
+        Detects whether a string actually contains undecoded SEC UP legacy font bytes/glyphs.
+        Prevents decode_sec_up_font() from scrambling clean Unicode Devanagari text (especially 'ि' matras).
+        """
+        if not text:
+            return False
+        if re.search(r'[\x80-\x9f\xa1-\xff\u0100-\u024f\[\]\\]|(?<!\s)\xa0|\xa0(?=[क-हा-ौ])', text):
+            return True
+        legacy_markers = (
+            'jम', 'शमा[', 'वमा[', 'ा्ण', 'चÛ', 'हरर', 'कछु', 'क छु',
+            'ससह', 'ससंह', 'ददन', 'वपता', 'पतत', 'जियपाल', 'गुप्तता',
+            'नवी जान', 'िाजेश', 'िाकेश', 'िाहुल', 'िाजीव', 'िाम', 'कुमारदी', 'हरदी',
+            'ददयाशी', 'ववजय', 'ददनेश'
+        )
+        return any(m in text for m in legacy_markers)
+
     @classmethod
     def decode_sec_up_font(cls, text: str) -> str:
         """
         Decodes State Election Commission (SEC) UP / Nagar Nikay font subsets (Identity-H / Mangal / TTF).
         Restores full conjuncts (युक्ताक्षर), vowels, reph, and characters across all font subsets.
+        Safely returns clean Unicode Devanagari untouched to avoid inverting valid 'ि' matras.
         """
         if not text:
             return ""
+        if not cls.has_legacy_sec_glyphs(text):
+            return re.sub(r'\s+', ' ', text.replace('\xa0', ' ')).strip()
         # 1. Pre-convert legacy \xa0 to 'स' before any Python stripping or word processing
         s = text.replace('\xa0', 'स')
         
@@ -121,6 +160,14 @@ class ULBExtractor:
         s = s.replace('¡', 'ह')
 
         # 4. Critical SEC UP font glyph fixes for complex names
+        s = s.replace('कुमारȣ', 'कुमारी')
+        s = s.replace('हरȣ', 'हरी')
+        s = s.replace('Įे', 'श्रे')
+        s = s.replace('ĮȢ', 'श्री')
+        s = s.replace('Įी', 'श्री')
+        s = s.replace('Į', 'श्री')
+        s = s.replace('दȣ', 'दी')
+        s = s.replace('èत', 'स्त')
         s = s.replace('ȣपक', 'दीपक')
         s = s.replace('ȣ', 'दी')
         s = s.replace('वĤ', 'प्र')
@@ -131,9 +178,30 @@ class ULBExtractor:
         s = s.replace('ã›', 'ल्लू')
         s = s.replace('ã', 'ल्ल')
         s = s.replace('›', 'ल')
+        s = s.replace('\x9dा्णȶय', 'वार्ष्णेय')
+        s = s.replace('वा्णȶय', 'वार्ष्णेय')
+        s = s.replace(' ा्णȶय', 'वार्ष्णेय')
+        s = s.replace('ा्णȶय', 'वार्ष्णेय')
+        s = s.replace('\x9dाçणȶय', 'वार्ष्णेय')
+        s = s.replace('वाçणȶय', 'वार्ष्णेय')
         s = s.replace(' ाçणȶय', 'वार्ष्णेय')
         s = s.replace('ाçणȶय', 'वार्ष्णेय')
+        s = s.replace('वा्णेय', 'वार्ष्णेय')
+        s = s.replace('वाष्णेय', 'वार्ष्णेय')
         s = s.replace('çणȶय', 'ष्णेय')
+        s = s.replace('्णȶय', 'ष्णेय')
+        s = s.replace('िÛतोो', 'सन्तोष')
+        s = s.replace('िंतोो', 'सन्तोष')
+        s = s.replace('िÛतोि', 'सन्तोष')
+        s = s.replace('िंतोि', 'सन्तोष')
+        s = s.replace('Ûतोो', 'सन्तोष')
+        s = s.replace('Ûतोि', 'सन्तोष')
+        s = s.replace('सन्\u200d्तोष', 'सन्तोष')
+        s = s.replace('सन््तोष', 'सन्तोष')
+        s = s.replace('क  ुमार', 'कुमार')
+        s = s.replace('क ुमार', 'कुमार')
+        s = s.replace('क  ुमारी', 'कुमारी')
+        s = s.replace('क ुमारी', 'कुमारी')
         s = s.replace('जियपाल', 'जयपाल')
         s = s.replace('्ेवी', 'देवी')
         s = s.replace('वपता', 'पिता')
@@ -252,6 +320,15 @@ class ULBExtractor:
             ("वा्ैय", "वार्ष्णेय"),
             ("वा्णैय", "वार्ष्णेय"),
             ("वाष्णैय", "वार्ष्णेय"),
+            ("वा्णेय", "वार्ष्णेय"),
+            ("वाष्णेय", "वार्ष्णेय"),
+            ("वाष्रणेय", "वार्ष्णेय"),
+            ("वाष्र्णेय", "वार्ष्णेय"),
+            ("वारष्णेय", "वार्ष्णेय"),
+            ("वार्षणेय", "वार्ष्णेय"),
+            ("सन््तोष", "सन्तोष"),
+            ("क छुमार", "कुमार"),
+            ("कछुमार", "कुमार"),
             ("स्मनेा", "स्नेहा"),
             ("चं्र", "चन्द्र"),
             ("ोानपाल", "भानपाल"),
@@ -733,11 +810,156 @@ class ULBExtractor:
         return meta
 
     @classmethod
+    def _ocr_sec_field_crop(
+        cls,
+        page_img: Image.Image,
+        cell_tokens: List[Tuple],
+        cell_x_min: float,
+        cell_x_max: float,
+        y0_pt: float,
+        y1_pt: float,
+        zoom: float,
+        field_type: str = "text"
+    ) -> str:
+        """
+        Vidhan Sabha + AI Auto-Fill Super-Resolution Cell OCR for SEC UP / Panchayat tables:
+        - Crops within detected token bounds (avoiding vertical/horizontal table borders), with full-cell retry fallback
+        - Applies 1.5x Bicubic Super-Resolution + Contrast + UnsharpMask (enhance_card_image)
+        - Pads with 14px pure white margin for clean Tesseract edge recognition
+        - Runs Tesseract (--psm 7 --oem 1) with Otsu Binarization, full-cell width retry, and RapidOCR ONNX arbitration.
+        Supports: 'text' (Name/Rel), 'house' (hin+eng), 'gender' (hin), 'age' (eng digits whitelist).
+        """
+        if not page_img:
+            return ""
+        try:
+            import cv2
+            import numpy as np
+            from PIL import ImageOps
+            from .error_corrector import DualPassErrorCorrector, DevanagariLinguisticAI
+            from .validator import normalize_digits
+
+            def _make_crop(x0_pt: float, x1_pt: float):
+                px0 = max(0, int(x0_pt * zoom))
+                px1 = min(page_img.width, int(x1_pt * zoom))
+                py0 = max(0, int((y0_pt - 1.5) * zoom))
+                py1 = min(page_img.height, int((y1_pt + 1.5) * zoom))
+                if px1 - px0 < 8 or py1 - py0 < 6:
+                    return None
+                return page_img.crop((px0, py0, px1, py1))
+
+            if cell_tokens:
+                tx0 = max(cell_x_min, min(t[0] for t in cell_tokens) - 2.0)
+                tx1 = min(cell_x_max, max(t[2] for t in cell_tokens) + 2.0)
+            else:
+                tx0 = cell_x_min + 1.5
+                tx1 = cell_x_max - 1.5
+
+            raw_crop = _make_crop(tx0, tx1)
+            if raw_crop is None:
+                return ""
+
+            enh = ImageOps.expand(DualPassErrorCorrector.enhance_card_image(raw_crop), border=14, fill=255)
+
+            if field_type == "age":
+                t_age = OCRExtractor._ocr_image(enh, lang="eng", psm=7, whitelist="0123456789").strip()
+                m = re.findall(r'\d{2,3}', normalize_digits(t_age))
+                if not m:
+                    _, otsu = cv2.threshold(np.array(enh), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                    t_age2 = OCRExtractor._ocr_image(Image.fromarray(otsu), lang="eng", psm=7, whitelist="0123456789").strip()
+                    m = re.findall(r'\d{2,3}', normalize_digits(t_age2))
+                return m[0] if m else ""
+
+            if field_type == "house":
+                t_h = OCRExtractor._ocr_image(enh, lang="hin+eng", psm=7).strip()
+                c_h = clean_house_no(normalize_digits(t_h))
+                if not c_h:
+                    _, otsu = cv2.threshold(np.array(enh), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                    t_h2 = OCRExtractor._ocr_image(Image.fromarray(otsu), lang="hin+eng", psm=7).strip()
+                    c_h = clean_house_no(normalize_digits(t_h2))
+                return c_h
+
+            if field_type == "gender":
+                t_g = OCRExtractor._ocr_image(enh, lang="hin", psm=7).strip()
+                if not ("म" in t_g or "पु" in t_g or "स्त्री" in t_g):
+                    _, otsu = cv2.threshold(np.array(enh), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                    t_g = OCRExtractor._ocr_image(Image.fromarray(otsu), lang="hin", psm=7).strip()
+                return t_g
+
+            # Default: Hindi Name / Relative Name with 4-Pass AI Auto-Fill Arbitration
+            tess_txt = OCRExtractor._ocr_image(enh, lang="hin", psm=7).strip()
+            best_clean = DevanagariLinguisticAI.clean_and_repair_hindi_name(tess_txt)
+            best_score, _ = DevanagariLinguisticAI.score_devanagari_quality(best_clean)
+
+            # Pass 2: Otsu Adaptive Binarization retry when quality < 0.88
+            if best_score < 0.88 or not best_clean or len(best_clean) < 2:
+                try:
+                    arr = np.array(enh)
+                    _, otsu = cv2.threshold(arr, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                    otsu_txt = OCRExtractor._ocr_image(Image.fromarray(otsu), lang="hin", psm=7).strip()
+                    otsu_clean = DevanagariLinguisticAI.clean_and_repair_hindi_name(otsu_txt)
+                    otsu_score, _ = DevanagariLinguisticAI.score_devanagari_quality(otsu_clean)
+                    if otsu_clean and len(otsu_clean) >= 2 and (otsu_score > best_score or not best_clean):
+                        best_clean = otsu_clean
+                        best_score = otsu_score
+                except Exception:
+                    pass
+
+            # Pass 3: Full-cell width retry (if token bounding clipped floating edge glyph or was weak)
+            if (best_score < 0.80 or len(best_clean) < 2) and cell_tokens and (tx0 > cell_x_min + 2.0 or tx1 < cell_x_max - 2.0):
+                try:
+                    full_crop = _make_crop(cell_x_min + 1.5, cell_x_max - 1.5)
+                    if full_crop is not None:
+                        enh_full = ImageOps.expand(DualPassErrorCorrector.enhance_card_image(full_crop), border=14, fill=255)
+                        full_txt = OCRExtractor._ocr_image(enh_full, lang="hin", psm=7).strip()
+                        full_clean = DevanagariLinguisticAI.clean_and_repair_hindi_name(full_txt)
+                        full_score, _ = DevanagariLinguisticAI.score_devanagari_quality(full_clean)
+                        if full_clean and len(full_clean) >= 2 and (full_score > best_score or len(full_clean) > len(best_clean) + 1):
+                            best_clean = full_clean
+                            best_score = full_score
+                except Exception:
+                    pass
+
+            # Pass 4: RapidOCR ONNX fallback arbitration if still weak
+            if best_score < 0.72 or not best_clean or len(best_clean) < 2:
+                engine = OCRExtractor.get_onnx_engine()
+                if engine:
+                    try:
+                        padded_rgb = ImageOps.expand(raw_crop, border=14, fill=(255, 255, 255))
+                        ai_res, _ = engine(np.array(padded_rgb))
+                        if ai_res:
+                            onnx_txt = " ".join(b[1] for b in ai_res if b and len(b) > 1)
+                            onnx_clean = DevanagariLinguisticAI.clean_and_repair_hindi_name(onnx_txt)
+                            onnx_score, _ = DevanagariLinguisticAI.score_devanagari_quality(onnx_clean)
+                            if onnx_clean and len(onnx_clean) >= 2 and (onnx_score > best_score or not best_clean):
+                                best_clean = onnx_clean
+                    except Exception:
+                        pass
+
+            return best_clean
+        except Exception:
+            return ""
+
+    @classmethod
+    def _ocr_sec_cell_crop(
+        cls,
+        page_img: Image.Image,
+        cell_tokens: List[Tuple],
+        cell_x_min: float,
+        cell_x_max: float,
+        y0_pt: float,
+        y1_pt: float,
+        zoom: float
+    ) -> str:
+        """Backward-compatible wrapper around _ocr_sec_field_crop for text cells."""
+        return cls._ocr_sec_field_crop(page_img, cell_tokens, cell_x_min, cell_x_max, y0_pt, y1_pt, zoom, field_type="text")
+
+    @classmethod
     def process_page(
         cls,
         pdf_path: str,
         page_index: int,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
+        parallel_cells: bool = True
     ) -> PageProcessingResult:
         """
         Parses a single page of an Urban Local Body (Nagar Nikay) voter list.
@@ -780,16 +1002,16 @@ class ULBExtractor:
             # Extract page metadata dynamically from this page's header words
             page_meta = cls.extract_page_header_metadata(words=words, fallback_meta=metadata)
 
-            # Filter words strictly in table body (y >= 115, avoiding page header)
-            table_words = [w for w in words if w[1] >= 115]
+            # Filter words strictly in table body (115 <= y <= 800, avoiding page header and bottom footer)
+            table_words = [w for w in words if 115 <= w[1] <= 800]
 
-            # Separate into Column 1 (Left: x < 295) and Column 2 (Right: x >= 295)
-            # Calibrated boundaries based on real SEC UP table headers:
-            # Col 1: Serial < 30, House 30..62, Name 62..155, Rel 155..250, Gender 250..275, Age 275..295
-            # Col 2: Serial 295..325, House 325..357, Name 357..450, Rel 450..545, Gender 545..570, Age 570..595
+            # Separate into Column 1 (Left: x < 298) and Column 2 (Right: x >= 298)
+            # Calibrated boundaries based on real SEC UP table headers & vector columns:
+            # Col 1: Serial < 30, House 30..62, Name 62..155, Rel 155..250, Gender 250..275, Age 275..298
+            # Col 2: Serial 298..325, House 325..357, Name 357..449.5, Rel 449.5..545, Gender 545..570, Age 570..595
             col_ranges = [
-                (1, 0, 295, 30, 62, 155, 250, 275, 295),      # Col 1
-                (2, 295, 595, 325, 357, 450, 545, 570, 595)   # Col 2
+                (1, 0, 298, 30, 62, 155, 250, 275, 298),        # Col 1
+                (2, 298, 595, 325, 357, 449.5, 545, 570, 595)   # Col 2
             ]
 
             all_voters: List[VoterRecord] = []
@@ -819,18 +1041,21 @@ class ULBExtractor:
 
                 # Process each clustered row
                 last_voter: Optional[VoterRecord] = None
-
-                px_x0 = max(0, int(x_min * zoom)) if page_img else 0
-                px_x1 = min(page_img.width, int(x_max * zoom)) if page_img else 0
+                pending_ocr_tasks: List[Tuple[VoterRecord, List[Tuple], List[Tuple], float, float]] = []
 
                 for r in rows:
                     by_x = sorted(r, key=lambda w: w[0])
                     s_tokens = [w[4] for w in by_x if x_min <= w[0] < s_lim]
-                    h_tokens = [w[4] for w in by_x if s_lim <= w[0] < h_lim]
-                    n_tokens = [w[4] for w in by_x if h_lim <= w[0] < n_lim]
-                    r_tokens = [w[4] for w in by_x if n_lim <= w[0] < r_lim]
-                    g_tokens = [w[4] for w in by_x if r_lim <= w[0] < g_lim]
-                    a_tokens = [w[4] for w in by_x if g_lim <= w[0] <= a_lim]
+                    h_tok_objs = [w for w in by_x if s_lim <= w[0] < h_lim]
+                    h_tokens = [w[4] for w in h_tok_objs]
+                    n_tok_objs = [w for w in by_x if h_lim <= w[0] < n_lim]
+                    r_tok_objs = [w for w in by_x if n_lim <= w[0] < r_lim]
+                    n_tokens = [w[4] for w in n_tok_objs]
+                    r_tokens = [w[4] for w in r_tok_objs]
+                    g_tok_objs = [w for w in by_x if r_lim <= w[0] < g_lim]
+                    g_tokens = [w[4] for w in g_tok_objs]
+                    a_tok_objs = [w for w in by_x if g_lim <= w[0] <= a_lim]
+                    a_tokens = [w[4] for w in a_tok_objs]
 
                     # Check if this row is a section/mohalla header (e.g. "साहूकारा" centered in column)
                     if not s_tokens and len(n_tokens) >= 1 and not a_tokens and not g_tokens:
@@ -853,58 +1078,37 @@ class ULBExtractor:
                     except ValueError:
                         continue
 
-                    # House Number (decode SEC UP font glyphs e.g. \x80 -> क)
-                    raw_house = cls.decode_sec_up_font("".join(h_tokens)).strip()
+                    # House Number (decode SEC UP font glyphs; track whether AI Auto-Fill Micro-OCR should verify house/gender/age)
+                    raw_h_joined = "".join(h_tokens).strip()
+                    h_has_legacy = cls.has_legacy_sec_glyphs(raw_h_joined)
+                    raw_house = cls.decode_sec_up_font(raw_h_joined).strip()
                     if re.match(r'^[0०]+$', raw_house):
                         raw_house = ""
                     house_no = clean_house_no(raw_house) if raw_house else ""
-                    if not house_no and last_voter and last_voter.house_no:
+                    need_house_autofill = bool(page_img and (h_has_legacy or (h_tokens and not house_no and not re.match(r'^[0०]+$', raw_h_joined))))
+                    if not house_no and not need_house_autofill and last_voter and last_voter.house_no:
                         house_no = last_voter.house_no
 
-                    # Voter Name & Relative Name (Digital Fallback)
+                    # Voter Name & Relative Name (Digital Fallback with Linguistic AI)
+                    from .error_corrector import DevanagariLinguisticAI
                     raw_name = " ".join(n_tokens)
-                    name = cls.clean_compound_hindi_name(cls.decode_sec_up_font(raw_name))
-                    name = clean_hindi_text(name)
+                    name = DevanagariLinguisticAI.clean_and_repair_hindi_name(cls.decode_sec_up_font(raw_name))
 
                     raw_rel = " ".join(r_tokens)
-                    rel_name = cls.clean_compound_hindi_name(cls.decode_sec_up_font(raw_rel))
-                    rel_name = clean_hindi_text(rel_name)
-
-                    # High-Quality AI Micro-Cell OCR (exact same system as "उच्च क्वालिटी से पुनः स्कैन करें (AI Auto-Fill)")
-                    if page_img:
-                        try:
-                            target_y0_pt = min(w[1] for w in r) - 1
-                            target_y1_pt = max(w[3] for w in r) + 1
-                            t_card_y0 = max(0, int(target_y0_pt * zoom))
-                            t_card_y1 = min(page_img.height, int(target_y1_pt * zoom))
-                            target_card_crop = page_img.crop((px_x0, t_card_y0, px_x1, t_card_y1))
-                            cw, ch = target_card_crop.size
-
-                            if cw > 20 and ch > 5:
-                                name_crop = target_card_crop.crop((int(0.24 * cw), 0, int(0.51 * cw), ch))
-                                rel_crop = target_card_crop.crop((int(0.50 * cw), 0, int(0.81 * cw), ch))
-
-                                ocr_n = OCRExtractor._ocr_image(name_crop, lang="hin", psm=7).strip()
-                                ocr_r = OCRExtractor._ocr_image(rel_crop, lang="hin", psm=7).strip()
-
-                                clean_ocr_n = clean_hindi_text(ocr_n)
-                                clean_ocr_r = clean_hindi_text(ocr_r)
-
-                                if clean_ocr_n and len(clean_ocr_n) >= 2:
-                                    name = clean_ocr_n
-                                if clean_ocr_r and len(clean_ocr_r) >= 2:
-                                    rel_name = clean_ocr_r
-                        except Exception as e:
-                            pass
+                    rel_name = DevanagariLinguisticAI.clean_and_repair_hindi_name(cls.decode_sec_up_font(raw_rel))
 
                     # Gender (म -> महिला, पु / ”ु -> पुरुष)
                     g_str = "".join(g_tokens)
+                    need_gender_autofill = False
                     if "म" in g_str:
                         gender = "महिला"
+                    elif "पु" in g_str or "प" in g_str:
+                        gender = "पुरुष"
                     else:
                         gender = "पुरुष"
+                        need_gender_autofill = bool(page_img)
 
-                    # Age
+                    # Age (rescue missing/garbled age via AI Auto-Fill Age Micro-OCR before dropping row!)
                     age: Optional[int] = None
                     for at in a_tokens:
                         digits = re.findall(r'\d{2,3}', at)
@@ -917,8 +1121,20 @@ class ULBExtractor:
                             except ValueError:
                                 pass
 
-                    # Exclude footer / legend rows (e.g. rows mentioning year or missing valid age/name)
-                    if not name or len(name) < 2 or age is None:
+                    # Exclude footer / legend rows (missing both name tokens and age tokens)
+                    if (not name or len(name) < 2) and not n_tok_objs:
+                        continue
+                    if age is None and not a_tok_objs and not n_tok_objs:
+                        continue
+                    if age is None and page_img:
+                        y0_pt_tmp = min(w[1] for w in r)
+                        y1_pt_tmp = max(w[3] for w in r)
+                        ocr_age_s = cls._ocr_sec_field_crop(page_img, a_tok_objs, g_lim, a_lim, y0_pt_tmp, y1_pt_tmp, zoom, field_type="age")
+                        if ocr_age_s and ocr_age_s.isdigit():
+                            cand_a = int(ocr_age_s)
+                            if 18 <= cand_a <= 120:
+                                age = cand_a
+                    if age is None:
                         continue
 
                     # Relation Type (Default "पति" if female with relative, else "पिता")
@@ -932,7 +1148,7 @@ class ULBExtractor:
 
                     v = VoterRecord(
                         serial_no=serial_no,
-                        name=name,
+                        name=name or "अज्ञात",
                         relation_type=relation_type,
                         relation_name=rel_name,
                         house_no=house_no,
@@ -957,6 +1173,53 @@ class ULBExtractor:
 
                     all_voters.append(v)
                     last_voter = v
+                    if page_img:
+                        y0_pt = min(w[1] for w in r)
+                        y1_pt = max(w[3] for w in r)
+                        pending_ocr_tasks.append((v, h_tok_objs, n_tok_objs, r_tok_objs, g_tok_objs, y0_pt, y1_pt, need_house_autofill, need_gender_autofill))
+
+                # Full 5-Field AI Auto-Fill Micro-Cell OCR across Name, Rel Name, and weak House/Gender cells
+                if page_img and pending_ocr_tasks:
+                    from .error_corrector import DevanagariLinguisticAI
+                    def _arbitrate_cell(rec_and_toks):
+                        v_obj, h_toks, n_toks, r_toks, g_toks, ry0, ry1, do_h, do_g = rec_and_toks
+                        ocr_n = cls._ocr_sec_field_crop(page_img, n_toks, h_lim, n_lim, ry0, ry1, zoom, field_type="text")
+                        ocr_r = cls._ocr_sec_field_crop(page_img, r_toks, n_lim, r_lim, ry0, ry1, zoom, field_type="text")
+
+                        if ocr_n and len(ocr_n) >= 2:
+                            o_score, _ = DevanagariLinguisticAI.score_devanagari_quality(ocr_n)
+                            d_score, _ = DevanagariLinguisticAI.score_devanagari_quality(v_obj.name)
+                            if o_score >= 0.70 or v_obj.name == "अज्ञात" or o_score >= d_score:
+                                v_obj.name = ocr_n
+
+                        if ocr_r and len(ocr_r) >= 2:
+                            o_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(ocr_r)
+                            d_r_score, _ = DevanagariLinguisticAI.score_devanagari_quality(v_obj.relation_name)
+                            if o_r_score >= 0.70 or not v_obj.relation_name or o_r_score >= d_r_score:
+                                v_obj.relation_name = ocr_r
+
+                        if do_h:
+                            ocr_h = cls._ocr_sec_field_crop(page_img, h_toks, s_lim, h_lim, ry0, ry1, zoom, field_type="house")
+                            if ocr_h:
+                                v_obj.house_no = ocr_h
+
+                        if do_g:
+                            ocr_g = cls._ocr_sec_field_crop(page_img, g_toks, r_lim, g_lim, ry0, ry1, zoom, field_type="gender")
+                            if "म" in ocr_g or "स्त्री" in ocr_g:
+                                v_obj.gender = "महिला"
+                                if v_obj.age and v_obj.age >= 21 and v_obj.relation_name:
+                                    v_obj.relation_type = "पति"
+                            elif "पु" in ocr_g:
+                                v_obj.gender = "पुरुष"
+                                v_obj.relation_type = "पिता"
+
+                    if parallel_cells and len(pending_ocr_tasks) > 4:
+                        import concurrent.futures
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as cell_ex:
+                            list(cell_ex.map(_arbitrate_cell, pending_ocr_tasks))
+                    else:
+                        for task in pending_ocr_tasks:
+                            _arbitrate_cell(task)
 
             # Sort by serial number to preserve official list order
             all_voters.sort(key=lambda v: v.serial_no)

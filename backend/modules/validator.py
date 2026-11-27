@@ -8,10 +8,30 @@ from typing import Tuple, Optional
 from ..models.voter import VoterRecord
 
 
+def normalize_digital_devanagari(text: str) -> str:
+    """
+    Fixes Devanagari Unicode duplication artifacts emitted by 2027 digital PDF generators:
+    1. Duplicate anusvara: 'लिंंग' -> 'लिंग', 'सिंंह' -> 'सिंह', 'रिंंकी' -> 'रिंकी'
+    2. Duplicate syllable after halant + ZWJ: 'शम्‍मोमो' -> 'शम्मो', 'गजेन्‍द्रद्र' -> 'गजेन्द्र'
+    3. Stray ZWJ (\u200d) inside conjuncts
+    """
+    if not text:
+        return ""
+    text = re.sub(r'\u0902{2,}', '\u0902', text)
+    text = re.sub(
+        r'\u094d\u200d([\u0915-\u0939](?:\u094d\u0930)?[\u093e-\u094c\u0962\u0963\u0901-\u0903]?)\1',
+        '\u094d\\1',
+        text,
+    )
+    text = text.replace('\u200d', '')
+    return text
+
+
 def clean_hindi_text(text: str) -> str:
     """Normalizes whitespace and removes stray special characters from Hindi text."""
     if not text:
         return ""
+    text = normalize_digital_devanagari(text)
     # Remove unwanted punctuation at start/end but keep standard Hindi characters, numerals, and slashes
     text = re.sub(r'[\r\n\t]+', ' ', text)
     # Remove leading colons, hyphens, dots, bullet symbols

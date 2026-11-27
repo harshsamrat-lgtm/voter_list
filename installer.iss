@@ -1,10 +1,10 @@
-; Inno Setup Script for UP Voter Service & AI Converter
+; Inno Setup Script for Voter Service Master
 ; Creates a professional standalone Windows installer
 
-#define MyAppName "उत्तर प्रदेश मतदाता सेवा"
-#define MyAppEnglishName "UP Voter Service"
-#define MyAppVersion "1.0.5"
-#define MyAppPublisher "UP Voter Tech"
+#define MyAppName "मतदाता सेवा मास्टर"
+#define MyAppEnglishName "Voter Service Master"
+#define MyAppVersion "1.0.6"
+#define MyAppPublisher "Voter Tech Solution"
 #define MyAppExeName "start_app.bat"
 #define MyIconFile "dist_staging\app_icon.ico"
 
@@ -14,11 +14,11 @@ AppId={{D37F8E41-620A-4F9D-8339-E4D84F76B1C2}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName=C:\UP_Voter_Service
+DefaultDirName=C:\Voter_Service
 DefaultGroupName={#MyAppEnglishName}
 AllowNoIcons=yes
 OutputDir=dist_output
-OutputBaseFilename=UP_Voter_Service_Setup_v1.0
+OutputBaseFilename=Voter_Service_Setup_v1.0
 SetupIconFile={#MyIconFile}
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -46,13 +46,13 @@ Name: "{autodesktop}\मतदाता सेवा"; Filename: "{app}\start_ap
 Name: "{autodesktop}\{#MyAppEnglishName}"; Filename: "{app}\start_app.bat"; IconFilename: "{app}\app_icon.ico"; WorkingDir: "{app}"; Tasks: desktopicon
 
 ; Start Menu Shortcuts
-Name: "{group}\मतदाता सेवा (UP Voter Seva)"; Filename: "{app}\start_app.bat"; IconFilename: "{app}\app_icon.ico"; WorkingDir: "{app}"
+Name: "{group}\मतदाता सेवा (Voter Seva)"; Filename: "{app}\start_app.bat"; IconFilename: "{app}\app_icon.ico"; WorkingDir: "{app}"
 Name: "{group}\लाइसेंस स्थिति (License Status)"; Filename: "{app}\runtime\python.exe"; Parameters: """{app}\scripts\manage_license.py"" status"; WorkingDir: "{app}"
 Name: "{group}\सॉफ्टवेयर अनइन्स्टाल करें (Uninstall)"; Filename: "{uninstallexe}"
 
 ; Windows Startup Shortcut (if selected)
-Name: "{userstartup}\UP_Voter_Service"; Filename: "{app}\start_silent.vbs"; WorkingDir: "{app}"; Tasks: startupicon
+Name: "{userstartup}\Voter_Service"; Filename: "{app}\start_silent.vbs"; WorkingDir: "{app}"; Tasks: startupicon
 
 [Run]
 ; Option to launch application immediately after installation
-Filename: "{app}\start_app.bat"; Description: "मतदाता सेवा सॉफ्टवेयर तुरंत चालू करें (Launch UP Voter Service Now)"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\start_app.bat"; Description: "मतदाता सेवा सॉफ्टवेयर तुरंत चालू करें (Launch Voter Service Now)"; Flags: postinstall nowait skipifsilent unchecked
