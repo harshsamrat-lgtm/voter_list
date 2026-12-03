@@ -265,21 +265,25 @@ def main():
                 ready = True
                 break
 
-    # 2. Start online tunnel in background thread
-    tunnel_thread = threading.Thread(target=start_online_tunnel, daemon=True)
-    tunnel_thread.start()
+    # 2. Backend's TunnelService watchdog manages Ngrok / Cloudflare cleanly using data/tunnel_config.json
 
-    # 3. Target URL for the custom browser window (Open /activate if unactivated)
+    # 3. Target URL for the custom browser window (Open /activate on first install/setup or when trial/license expires)
     try:
+        sys.path.insert(0, BASE_DIR)
         from backend.modules.license_guard import LicenseGuard
-        lic = LicenseGuard.get_license_status()
-        if not lic.get("is_activated"):
+        from backend.modules.auth_manager import AuthManager
+        from backend.modules.tunnel_service import TunnelService
+        lic = LicenseGuard.get_license_status(force_refresh=True)
+        has_admin = AuthManager.has_local_admin()
+        t_cfg = TunnelService.get_config()
+        has_ngrok = bool((t_cfg.get("ngrok_authtoken") or "").strip())
+        if not lic.get("is_activated") or not has_admin or (not has_ngrok and not has_admin):
             app_url = "http://127.0.0.1:8000/activate"
-            print("🔒 सॉफ्टवेयर अभी सक्रिय नहीं है। एक्टिवेशन स्क्रीन खोली जा रही है...")
+            print("🔒 प्रारंभिक सेटअप / एक्टिवेशन आवश्यक है। एक्टिवेशन स्क्रीन खोली जा रही है...")
         else:
             app_url = "http://127.0.0.1:8000/admin"
     except Exception:
-        app_url = "http://127.0.0.1:8000/admin"
+        app_url = "http://127.0.0.1:8000/activate"
 
     print(f"🖥️ समर्पित ऐप ब्राउज़र विंडो खुल रही है ({app_url})...")
 

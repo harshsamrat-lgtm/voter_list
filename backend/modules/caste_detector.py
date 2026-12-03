@@ -9,7 +9,16 @@ Rule: "जाति नाम, पिता अथवा पति के अं
 """
 
 import re
+from functools import lru_cache
 from typing import Dict, List, Set, Tuple, Optional
+
+_CASTE_ZW_RE = re.compile(r'[\u200c\u200d\uFEFF]')
+_CASTE_NON_WORD_RE = re.compile(r'[^\w\s\u0900-\u097F]')
+_CASTE_NUKTA_TRANS = str.maketrans({
+    '\u0958': 'क', '\u0959': 'ख', '\u095a': 'ग', '\u095b': 'ज', '\u095c': 'ड',
+    '\u095d': 'ढ', '\u095e': 'फ', '\u095f': 'य', '\u0929': 'न', '\u0931': 'र',
+    '\u093c': '',
+})
 
 # Standard presets for UP/North India castes and their recognized surnames
 CASTE_PRESETS: Dict[str, Dict] = {
@@ -328,6 +337,7 @@ def _init_decompounding_surnames() -> List[str]:
 DECOMPOUNDING_SURNAMES: List[str] = _init_decompounding_surnames()
 
 
+@lru_cache(maxsize=32768)
 def split_compound_surname(token: str) -> Optional[Tuple[str, str]]:
     """
     Checks if a single Hindi word token has a caste surname appended without space.
@@ -362,8 +372,8 @@ def is_single_given_name(name_str: Optional[str]) -> bool:
     """
     if not name_str:
         return True
-    clean = re.sub(r'[\u200c\u200d\uFEFF]', '', str(name_str))
-    clean = re.sub(r'[^\w\s\u0900-\u097F]', ' ', clean)
+    clean = _CASTE_ZW_RE.sub('', str(name_str))
+    clean = _CASTE_NON_WORD_RE.sub(' ', clean)
     tokens = clean.split()
     if not tokens:
         return True
@@ -384,7 +394,7 @@ def is_compound_sen_name(name_str: Optional[str]) -> bool:
     """
     if not name_str:
         return False
-    clean = re.sub(r'[^\w\s\u0900-\u097F]', ' ', str(name_str))
+    clean = _CASTE_NON_WORD_RE.sub(' ', str(name_str))
     tokens = clean.split()
     if len(tokens) >= 2:
         for i in range(len(tokens) - 1):
@@ -393,6 +403,7 @@ def is_compound_sen_name(name_str: Optional[str]) -> bool:
     return False
 
 
+@lru_cache(maxsize=32768)
 def normalize_devanagari_nukta(text: Optional[str]) -> str:
     """
     Normalizes Devanagari characters with Nukta (\u093c) to their base form:
@@ -401,17 +412,10 @@ def normalize_devanagari_nukta(text: Optional[str]) -> str:
     """
     if not text:
         return ""
-    t = re.sub(r'[\u200c\u200d\uFEFF]', '', str(text))
-    t = t.replace('\u093c', '')
-    nukta_map = {
-        'क़': 'क', 'ख़': 'ख', 'ग़': 'ग', 'ज़': 'ज', 'ड़': 'ड',
-        'ढ़': 'ढ', 'फ़': 'फ', 'य़': 'य', 'ऩ': 'न', 'ऱ': 'र'
-    }
-    for n_char, base_char in nukta_map.items():
-        t = t.replace(n_char, base_char)
-    return t
+    return _CASTE_ZW_RE.sub('', str(text)).translate(_CASTE_NUKTA_TRANS)
 
 
+@lru_cache(maxsize=32768)
 def extract_surname(name_str: Optional[str]) -> str:
     """
     Extracts the clean last name/surname from a full Devanagari or Latin name string.
@@ -427,7 +431,7 @@ def extract_surname(name_str: Optional[str]) -> str:
     clean = normalize_devanagari_nukta(name_str)
     
     # Replace punctuation, slashes, numbers, parentheses with space
-    clean = re.sub(r'[^\w\s\u0900-\u097F]', ' ', clean)
+    clean = _CASTE_NON_WORD_RE.sub(' ', clean)
     
     tokens = clean.split()
     if not tokens:

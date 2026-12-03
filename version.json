@@ -1,27 +1,26 @@
 {
-  "version": "1.0.11",
+  "version": "1.0.12",
   "app_name": "UP Voter Seva",
   "channel": "stable",
-  "release_date": "2026-10-05",
+  "release_date": "2026-12-03",
   "min_required_version": "1.0.0",
   "remote_manifest_url": "https://raw.githubusercontent.com/harshsamrat-lgtm/voter_list/main/version.json",
   "update_type": "patch",
-  "title": "UP वोटर सेवा v1.0.11 अपडेट",
-  "notes": "सुरक्षा सुदृढ़ीकरण, इंटरफेस सरलीकरण व विंडोज इंस्टॉलर",
+  "title": "UP वोटर सेवा v1.0.12 अपडेट",
+  "notes": "सुरक्षा सुदृढ़ीकरण, बल्क मेटाडेटा संपादन व डेटाबेस व सर्च",
   "changelog": [
     "• सुरक्षा सुदृढ़ीकरण: एडमिन क्रेडेंशियल्स, डायनामिक टोकन जनरेशन, सुपरएडमिन सुरक्षा व CORS नीतियां लागू",
-    "• यूजर इंटरफेस: 'Git से अपडेट' का नाम बदलकर 'अपडेट' किया गया एवं डायलॉग लेआउट परिष्कृत",
-    "• विंडोज इंस्टॉलर: साइलेंट बैकग्राउंड लॉन्चर (.vbs) एवं इंस्टॉलर स्क्रिप्ट्स अपडेट",
-    "• सिस्टम विश्वसनीयता: ऑटोमेटेड सुरक्षा व सर्च टेस्ट सुइट का विस्तार एवं सत्यापन",
-    "• रिलीज मैनेजमेंट: वास्तविक Git Diff आधारित सटीक रिलीज नोट्स व चेंजलॉग जनरेशन"
+    "• बल्क डेटा संपादन: भाग संख्या, विधान सभा व मतदान केंद्र का सामूहिक संशोधन (Bulk Edit) फीचर",
+    "• मतदाता डेटाबेस: सर्च स्पीड, रिकॉर्ड स्टोरेज व डेटा निष्पादन गति में सुधार",
+    "• विंडोज इंस्टॉलर: साइलेंट बैकग्राउंड लॉन्चर (.vbs) एवं इंस्टॉलर स्क्रिप्ट्स अपडेट"
   ],
   "patch": {
-    "url": "https://github.com/harshsamrat-lgtm/voter_list/releases/download/v1.0.11/update-patch.zip",
-    "size_mb": 2.58,
-    "sha256": "14fea7ee566c50ee334cc8cead246bedc9dfa13f33c0965e7de6b916ffbba2af"
+    "url": "https://github.com/harshsamrat-lgtm/voter_list/releases/download/v1.0.12/update-patch.zip",
+    "size_mb": 5.45,
+    "sha256": "5129abbaaf89f4a847dd9d1ab24c4a2849b7ddac5db0fe787f0640cc714903fb"
   },
   "full_installer": {
-    "url": "https://github.com/harshsamrat-lgtm/voter_list/releases/download/v1.0.11/UP_Voter_Service_Setup_v1.0.exe",
+    "url": "https://github.com/harshsamrat-lgtm/voter_list/releases/download/v1.0.12/UP_Voter_Service_Setup_v1.0.exe",
     "size_mb": 285.0,
     "sha256": ""
   }

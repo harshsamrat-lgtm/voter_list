@@ -9,8 +9,11 @@ Enables instant, typo-tolerant, and script-agnostic voter searching:
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import List, Dict, Any, Tuple, Optional
 import sqlite3
+
+_MULTI_SPACE_RE = re.compile(r'\s+')
 
 # ==============================================================================
 # 1. Devanagari Normalization (देवनागरी समानीकरण)
@@ -47,6 +50,7 @@ DEVA_CONSONANT_MAP = {
 }
 
 
+@lru_cache(maxsize=32768)
 def normalize_devanagari(text: str) -> str:
     """
     Normalizes Devanagari text for spelling tolerance:
@@ -77,7 +81,7 @@ def normalize_devanagari(text: str) -> str:
     # Common conjunct variations
     result = result.replace('ज्ञ', 'ग्य').replace('क्ष', 'छ').replace('ऋ', 'रि')
     # Collapse spaces
-    return re.sub(r'\s+', ' ', result).strip()
+    return _MULTI_SPACE_RE.sub(' ', result).strip()
 
 
 # ==============================================================================
@@ -182,7 +186,31 @@ COMMON_NAME_DICTIONARY = {
     'pushpa': ['पुष्पा'],
     'sushma': ['सुषमा'],
     'rajni': ['रजनी'],
-    'manikant': ['मणिकांत', 'मणिकान्त'],
+    'manikant': ['मणिकांत', 'मणिकान्त', 'मणि कांत'],
+    'prem': ['प्रेम'],
+    'chand': ['चंद', 'चन्द', 'चन्द्र', 'चंद्र'],
+    'chandra': ['चन्द्र', 'चंद्र', 'चंद', 'चन्द'],
+    'chandr': ['चन्द्र', 'चंद्र', 'चंद'],
+    'premchand': ['प्रेमचंद', 'प्रेमचन्द', 'प्रेमचन्द्र', 'प्रेम चंद', 'प्रेम चन्द्र'],
+    'premchandra': ['प्रेमचन्द्र', 'प्रेमचंद्र', 'प्रेम चन्द्र', 'प्रेमचंद'],
+    'premchandr': ['प्रेमचन्द्र', 'प्रेम चन्द्र', 'प्रेम चंद'],
+    'ramchand': ['रामचंद', 'रामचन्द', 'रामचन्द्र', 'राम चंद', 'राम चन्द्र'],
+    'ramchandra': ['रामचन्द्र', 'राम चंद्र', 'रामचंद'],
+    'subhash': ['सुभाष', 'सुभास'],
+    'harishchandra': ['हरिश्चन्द्र', 'हरिश्चंद', 'हरीश चन्द्र', 'हरीश चंद'],
+    'harishchand': ['हरिश्चंद', 'हरिश्चन्द्र', 'हरीश चंद', 'हरीश चन्द्र'],
+    'nanak': ['नानक'],
+    'tara': ['तारा'],
+    'kant': ['कान्त', 'कांत'],
+    'lal': ['लाल'],
+    'nath': ['नाथ'],
+    'dayal': ['दयाल'],
+    'sharan': ['शरण', 'सरन'],
+    'swaroop': ['स्वरूप', 'स्वरुप'],
+    'harsh': ['हर्ष'],
+    'vardhan': ['वर्धन', 'बर्धन'],
+    'gyan': ['ज्ञान', 'ग्यान'],
+    'komala': ['कोमला'],
     'kallu': ['कल्लू', 'कल्लु'],
     'aman': ['अमन'],
     'ankush': ['अंकुश'],
@@ -282,6 +310,17 @@ def transliterate_word(word: str) -> List[str]:
     candidates = []
     if w in COMMON_NAME_DICTIONARY:
         candidates.extend(COMMON_NAME_DICTIONARY[w])
+    else:
+        # Try automatic 2-part Indian compound name split (e.g. 'ramkumar' -> 'रामकुमार' / 'राम कुमार', 'mukeshchand' -> 'मुकेश चंद')
+        for split_idx in range(3, len(w) - 2):
+            left_w, right_w = w[:split_idx], w[split_idx:]
+            if left_w in COMMON_NAME_DICTIONARY and right_w in COMMON_NAME_DICTIONARY:
+                for lv in COMMON_NAME_DICTIONARY[left_w][:2]:
+                    for rv in COMMON_NAME_DICTIONARY[right_w][:2]:
+                        for comb in (f"{lv}{rv}", f"{lv} {rv}"):
+                            if comb not in candidates:
+                                candidates.append(comb)
+                break
 
     # Algorithmic phonetic parsing
     i = 0
@@ -378,6 +417,7 @@ DEV_TO_LATIN = {
 }
 
 
+@lru_cache(maxsize=32768)
 def get_phonetic_key(text: str) -> str:
     """
     Generates a unified phonetic fingerprint.
@@ -404,17 +444,19 @@ def get_phonetic_key(text: str) -> str:
     for w in words:
         if not w:
             continue
-        w = re.sub(r'ee', 'i', w)
-        w = re.sub(r'oo', 'u', w)
-        w = re.sub(r'aa', 'a', w)
-        w = re.sub(r'sh', 's', w)
-        w = re.sub(r'th', 't', w)
-        w = re.sub(r'dh', 'd', w)
-        w = re.sub(r'bh', 'b', w)
-        w = re.sub(r'ph', 'p', w)
-        w = re.sub(r'kh', 'k', w)
-        w = re.sub(r'gh', 'h', w)  # Map singh -> snh
-        w = re.sub(r'ch', 'c', w)
+        w = (
+            w.replace('ee', 'i')
+            .replace('oo', 'u')
+            .replace('aa', 'a')
+            .replace('sh', 's')
+            .replace('th', 't')
+            .replace('dh', 'd')
+            .replace('bh', 'b')
+            .replace('ph', 'p')
+            .replace('kh', 'k')
+            .replace('gh', 'h')  # Map singh -> snh
+            .replace('ch', 'c')
+        )
 
         k_chars = []
         for i, ch in enumerate(w):
@@ -463,13 +505,116 @@ def get_phonetic_key(text: str) -> str:
 # 4. Search Query Expansion (क्वेरी विस्तार)
 # ==============================================================================
 
+def _phonetic_conjunct_variants(pk: str) -> List[str]:
+    """
+    Expands a phonetic key across universal Hindi compound & conjunct variations:
+    - 'BRNKNDR' <-> 'BRNKND' ('प्रेमचन्द्र' <-> 'प्रेमचंद' / 'Premchand')
+    - Spaced <-> Space-collapsed ('BRN KNDR' <-> 'BRNKNDR' <-> 'BRN KND' <-> 'BRNKND')
+    - Word-level 'NDR' <-> 'ND' & 'DR' <-> 'D' tolerance across multi-word names.
+    """
+    if not pk:
+        return []
+    out: List[str] = []
+
+    def _add(k: str):
+        k_clean = re.sub(r'\s+', ' ', (k or "")).strip()
+        if k_clean and k_clean not in out:
+            out.append(k_clean)
+
+    _add(pk)
+    toks = pk.split()
+
+    def _tok_alts(t: str) -> List[str]:
+        alts = [t]
+        if t.endswith("NDR") and len(t) >= 4:
+            alts.append(t[:-1])          # KNDR -> KND, NRNDR -> NRND
+        elif t.endswith("ND") and len(t) >= 3:
+            alts.append(t + "R")         # KND -> KNDR
+        if "NDR" in t and not t.endswith("NDR"):
+            # Mid-compound like BRNKNDRSRN -> BRNKNDSRN
+            alts.append(re.sub(r'NDR', 'ND', t))
+        elif "ND" in t and "NDR" not in t and not t.endswith("ND"):
+            alts.append(re.sub(r'ND', 'NDR', t))
+        return alts
+
+    # Split joined Hindi phonetic compounds (e.g. 'HRSKNDR' -> 'HRS KNDR', 'BRNKNDR' -> 'BRN KNDR')
+    _COMPOUND_SPLIT_RE = re.compile(r'^([A-Z]{2,})(KNDR|KND|KMR|BRSD|PRKS|BKRS|SNKR|KNDN)$')
+    split_tok_forms: List[str] = []
+    for i, t in enumerate(toks):
+        m_sp = _COMPOUND_SPLIT_RE.match(t)
+        if m_sp and len(m_sp.group(1)) >= 2:
+            for mid_alt in _tok_alts(m_sp.group(2)):
+                rebuilt = toks[:i] + [m_sp.group(1), mid_alt] + toks[i + 1:]
+                split_tok_forms.append(" ".join(rebuilt))
+    for sf in split_tok_forms:
+        _add(sf)
+
+    # Per-word alternation + adjacent-pair joining (e.g. 'HRS KNDR KBD' -> 'HRSKNDR KBD') + full collapse
+    if len(toks) == 1:
+        for a in _tok_alts(toks[0]):
+            _add(a)
+    else:
+        import itertools
+        alt_lists = [_tok_alts(t)[:2] for t in toks[:4]]
+        for prod in itertools.product(*alt_lists):
+            prod_l = list(prod)
+            _add(" ".join(prod_l))
+            # Join each adjacent pair while keeping remaining tokens (such as surname) separate
+            for j in range(len(prod_l) - 1):
+                paired = prod_l[:j] + [prod_l[j] + prod_l[j + 1]] + prod_l[j + 2:]
+                _add(" ".join(paired))
+            _add("".join(prod_l))
+            if len(out) >= 14:
+                break
+
+    # Always include collapsed no-space variants for >= 4 char patterns
+    for k in list(out):
+        ns = k.replace(" ", "")
+        if ns != k and len(ns) >= 4:
+            _add(ns)
+
+    return out[:16]
+
+
+def _devanagari_conjunct_variants(text: str) -> List[str]:
+    """Generates Devanagari orthographic equivalents for चन्द/चंद/चन्द्र & space-joined/split compounds."""
+    if not text:
+        return []
+    variants: List[str] = []
+
+    def _add(s: str):
+        s_clean = re.sub(r'\s+', ' ', (s or "")).strip()
+        if s_clean and s_clean not in variants:
+            variants.append(s_clean)
+
+    # Half-nasal to anusvara + chandra/chand equivalences
+    swaps = (
+        ("चन्द्र", ("चन्द्र", "चंद्र", "चन्द", "चंद")),
+        ("चंद्र", ("चन्द्र", "चंद्र", "चन्द", "चंद")),
+        ("चन्द", ("चन्द", "चंद", "चन्द्र", "चंद्र")),
+        ("चंद", ("चंद", "चन्द", "चन्द्र", "चंद्र")),
+        ("इन्द्र", ("इन्द्र", "इंद्र", "इन्द", "इंद")),
+        ("इंद्र", ("इन्द्र", "इंद्र", "इन्द", "इंद")),
+        ("ेन्द्र", ("ेन्द्र", "ेंद्र", "ेन्द", "ेंद", "ेन्दर", "ेंदर")),
+        ("ेंद्र", ("ेन्द्र", "ेंद्र", "ेन्द", "ेंद", "ेन्दर", "ेंदर")),
+    )
+    for pat, reps in swaps:
+        if pat in text:
+            for rep in reps:
+                replaced = text.replace(pat, rep)
+                _add(replaced)
+                _add(normalize_devanagari(replaced))
+            break
+    return variants[:8]
+
+
 def expand_search_query(raw_query: str) -> Dict[str, Any]:
     """
     Analyzes raw search query and prepares multi-pronged matching terms:
     - original exact terms
     - transliterated candidates (if English/Hinglish)
-    - normalized Devanagari terms
-    - phonetic keys
+    - normalized Devanagari terms (with conjunct & space tolerance)
+    - phonetic keys & compound/conjunct phonetic_variants
     """
     if not raw_query or not raw_query.strip():
         return {
@@ -477,7 +622,8 @@ def expand_search_query(raw_query: str) -> Dict[str, Any]:
             "is_latin": False,
             "exact_variants": [],
             "normalized_variants": [],
-            "phonetic_key": ""
+            "phonetic_key": "",
+            "phonetic_variants": [],
         }
 
     q = raw_query.strip()
@@ -493,19 +639,46 @@ def expand_search_query(raw_query: str) -> Dict[str, Any]:
             norm = normalize_devanagari(t)
             if norm and norm not in norm_variants:
                 norm_variants.append(norm)
+            for dv in _devanagari_conjunct_variants(t):
+                if dv not in exact_variants:
+                    exact_variants.append(dv)
+                dn = normalize_devanagari(dv)
+                if dn and dn not in norm_variants:
+                    norm_variants.append(dn)
     else:
         norm = normalize_devanagari(q)
         if norm and norm != q:
             norm_variants.append(norm)
+        for dv in _devanagari_conjunct_variants(q):
+            if dv not in exact_variants:
+                exact_variants.append(dv)
+            dn = normalize_devanagari(dv)
+            if dn and dn not in norm_variants:
+                norm_variants.append(dn)
+
+    # Deduplicate normalized variants keeping order
+    seen_nv = set()
+    uniq_norm = []
+    for nv in norm_variants:
+        if nv and nv not in seen_nv:
+            seen_nv.add(nv)
+            uniq_norm.append(nv)
 
     phonetic_key = get_phonetic_key(q)
+    phon_variants = _phonetic_conjunct_variants(phonetic_key)
+    for ev in exact_variants[1:5]:
+        epk = get_phonetic_key(ev)
+        for pkv in _phonetic_conjunct_variants(epk):
+            if pkv not in phon_variants and len(phon_variants) < 12:
+                phon_variants.append(pkv)
 
     return {
         "raw": q,
         "is_latin": is_latin,
-        "exact_variants": exact_variants,
-        "normalized_variants": norm_variants,
-        "phonetic_key": phonetic_key
+        "exact_variants": exact_variants[:10],
+        "normalized_variants": uniq_norm[:10],
+        "phonetic_key": phonetic_key,
+        "phonetic_variants": phon_variants[:12],
     }
 
 

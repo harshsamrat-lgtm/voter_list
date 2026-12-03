@@ -14,6 +14,7 @@ Features:
 """
 
 import re
+from functools import lru_cache
 from typing import Tuple, List, Dict, Any, Optional, Set
 
 
@@ -112,35 +113,64 @@ FALSE_POSITIVE_PATTERNS = [
     r'गुलशन\s*सिंह', r'गुलशन\s*कुमार', r'gulshan\s*singh', r'gulshan\s*kumar',
     r'चमन\s*लाल', r'रोशन\s*लाल', r'chaman\s*lal', r'roshan\s*lal'
 ]
+_FALSE_POSITIVE_RES = tuple(re.compile(p, flags=re.IGNORECASE) for p in FALSE_POSITIVE_PATTERNS)
+_COMM_ZW_RE = re.compile(r'[\u200c\u200d\uFEFF]')
+_COMM_PUNCT_RE = re.compile(r'[,.:;\"\'\(\)\[\]\/\\\|\!\?0-9\u0964\u0965\-]')
+_COMM_SUFFIX_RE = re.compile(r'(उद्दीन|उददीन|उल्लाह|uddin|uddeen|ullah)$')
+_NUKTA_TRANS = str.maketrans({'\u0958': 'क', '\u0959': 'ख', '\u095a': 'ग', '\u095b': 'ज', '\u095c': 'ड', '\u095d': 'ढ', '\u095e': 'फ', '\u095f': 'य', '\u0929': 'न', '\u0931': 'र', '\u093c': ''})
 
 
+@lru_cache(maxsize=32768)
 def normalize_devanagari_nukta(text: Optional[str]) -> str:
     """
-    Normalizes Devanagari characters with Nukta (\\u093c) to their base form:
+    Normalizes Devanagari characters with Nukta (\u093c) to their base form:
     e.g. 'इक़बाल' -> 'इकबाल', 'फ़ैज़ान' -> 'फैजान', 'ग़ाज़ी' -> 'गाजी', 'शहज़ाद' -> 'शहजाद'.
-    Also strips zero-width joiners (\\u200c, \\u200d) and BOM.
+    Also strips zero-width joiners (\u200c, \u200d) and BOM.
     """
     if not text:
         return ""
-    t = re.sub(r'[\u200c\u200d\uFEFF]', '', str(text))
-    t = t.replace('\u093c', '')
-    nukta_map = {
-        'क़': 'क', 'ख़': 'ख', 'ग़': 'ग', 'ज़': 'ज', 'ड़': 'ड',
-        'ढ़': 'ढ', 'फ़': 'फ', 'य़': 'य', 'ऩ': 'न', 'ऱ': 'र'
-    }
-    for n_char, base_char in nukta_map.items():
-        t = t.replace(n_char, base_char)
-    return t
+    return _COMM_ZW_RE.sub('', str(text)).translate(_NUKTA_TRANS)
+
+
+_NORM_MUSLIM_SURNAMES: Set[str] = {normalize_devanagari_nukta(s).lower() for s in MUSLIM_SURNAMES}
+_NORM_MUSLIM_GIVEN: Set[str] = {normalize_devanagari_nukta(s).lower() for s in MUSLIM_GIVEN_NAMES}
 
 
 def tokenize_name(text: Optional[str]) -> List[str]:
     """Cleans punctuation, normalizes nuktas, and splits text into discrete word tokens."""
     if not text:
         return []
-    cleaned = normalize_devanagari_nukta(text)
-    cleaned = re.sub(r'[,.:;\"\'\(\)\[\]\/\\\|\!\?0-9\u0964\u0965\-]', ' ', cleaned)
-    tokens = [t.strip() for t in cleaned.split() if len(t.strip()) > 1]
-    return tokens
+    cleaned = _COMM_PUNCT_RE.sub(' ', normalize_devanagari_nukta(text))
+    return [t.strip() for t in cleaned.split() if len(t.strip()) > 1]
+
+
+@lru_cache(maxsize=16384)
+def _check_single_name_cached(name_text: str) -> Tuple[bool, Tuple[str, ...]]:
+    cleaned_for_check = name_text
+    for pat_re in _FALSE_POSITIVE_RES:
+        cleaned_for_check = pat_re.sub(' ', cleaned_for_check)
+
+    tokens = tokenize_name(cleaned_for_check)
+    if not tokens:
+        return False, ()
+
+    lower_tokens = [t.lower() for t in tokens]
+
+    # Check for strong non-Muslim markers
+    if any((t in NON_MUSLIM_INDICATORS or lt in NON_MUSLIM_INDICATORS) for t, lt in zip(tokens, lower_tokens)):
+        return False, ()
+
+    matched: List[str] = []
+    for orig_t, low_t in zip(tokens, lower_tokens):
+        norm_t = normalize_devanagari_nukta(low_t)
+        if norm_t in _NORM_MUSLIM_SURNAMES or low_t in MUSLIM_SURNAMES or orig_t in MUSLIM_SURNAMES:
+            matched.append(orig_t)
+        elif norm_t in _NORM_MUSLIM_GIVEN or low_t in MUSLIM_GIVEN_NAMES or orig_t in MUSLIM_GIVEN_NAMES:
+            matched.append(orig_t)
+        elif _COMM_SUFFIX_RE.search(low_t):
+            matched.append(orig_t)
+
+    return (len(matched) > 0), tuple(matched)
 
 
 def check_single_name(name_text: Optional[str]) -> Tuple[bool, List[str]]:
@@ -150,40 +180,8 @@ def check_single_name(name_text: Optional[str]) -> Tuple[bool, List[str]]:
     """
     if not name_text or not name_text.strip():
         return False, []
-
-    cleaned_for_check = name_text
-    for pat in FALSE_POSITIVE_PATTERNS:
-        cleaned_for_check = re.sub(pat, ' ', cleaned_for_check, flags=re.IGNORECASE)
-
-    tokens = tokenize_name(cleaned_for_check)
-    if not tokens:
-        return False, []
-
-    lower_tokens = [t.lower() for t in tokens]
-
-    # Check for strong non-Muslim markers
-    has_non_muslim_marker = any(
-        (t in NON_MUSLIM_INDICATORS or t.lower() in NON_MUSLIM_INDICATORS)
-        for t in tokens
-    )
-    if has_non_muslim_marker:
-        return False, []
-
-    # Normalized lookup sets without nuktas
-    norm_muslim_surnames = {normalize_devanagari_nukta(s).lower() for s in MUSLIM_SURNAMES}
-    norm_muslim_given = {normalize_devanagari_nukta(s).lower() for s in MUSLIM_GIVEN_NAMES}
-
-    matched: List[str] = []
-    for orig_t, low_t in zip(tokens, lower_tokens):
-        norm_t = normalize_devanagari_nukta(low_t)
-        if norm_t in norm_muslim_surnames or low_t in MUSLIM_SURNAMES or orig_t in MUSLIM_SURNAMES:
-            matched.append(orig_t)
-        elif norm_t in norm_muslim_given or low_t in MUSLIM_GIVEN_NAMES or orig_t in MUSLIM_GIVEN_NAMES:
-            matched.append(orig_t)
-        elif re.search(r'(उद्दीन|उददीन|उल्लाह|uddin|uddeen|ullah)$', low_t):
-            matched.append(orig_t)
-
-    return (len(matched) > 0), matched
+    is_m, matched_t = _check_single_name_cached(name_text)
+    return is_m, list(matched_t)
 
 
 def identify_voter_community(

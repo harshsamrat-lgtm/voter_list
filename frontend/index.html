@@ -15,15 +15,15 @@
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Kalam:wght@400;700&family=Caveat:wght@600;700&display=swap"
         rel="stylesheet">
     <!-- Lucide Icons & Chart.js -->
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
     <script src="/js/auth.js?v=5.3&t=20261113_ngrok_skip"></script>
     <link rel="icon" type="image/png" href="/assets/logo.png">
     <link rel="alternate icon" type="image/x-icon" href="/assets/favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Kalam:wght@300;400;700&family=Tillana:wght@400;600;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600;700&family=Amita:wght@400;700&family=Dekko&family=Kalam:wght@300;400;700&family=Tillana:wght@400;600;700&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="/css/styles.css?v=8.1&t=20261127">
     <style>
@@ -148,7 +148,7 @@
                     <i data-lucide="qr-code" style="width: 16px; height: 16px;"></i>
                     <span>मोबाइल QR कोड</span>
                 </button>
-                <button type="button" onclick="openSpotCheckModal()"
+                <button type="button" id="headerSpotCheckBtn" onclick="openSpotCheckModal()"
                     title="विशिष्ट क्रमांकों का गहन OCR व डेटा सत्यापन (Spot Check)"
                     style="background: #EEF2FF; color: #4338CA; border: 1px solid #C7D2FE; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 8px; cursor: pointer; font-size: 0.82rem; box-shadow: 0 1px 2px rgba(79, 70, 229, 0.1);">
                     <i data-lucide="scan-line" style="width: 15px; height: 15px; color: #4F46E5;"></i>
@@ -229,7 +229,13 @@
                         <span>✍️</span>
                         <span>हस्तलिखित फ़ॉन्ट स्टूडियो</span>
                     </button>
-                    <button type="button" class="mobile-action-pill"
+                    <button type="button" class="mobile-action-pill" id="mobileForm6Btn"
+                        onclick="switchTab('form6'); closeMobileActionMenu();"
+                        style="background: #ECFDF5; color: #047857; border-color: #6EE7B7;">
+                        <i data-lucide="file-text"></i>
+                        <span>📝 फॉर्म 6 (आधार)</span>
+                    </button>
+                    <button type="button" class="mobile-action-pill" id="mobileSpotCheckBtn"
                         onclick="openSpotCheckModal(); closeMobileActionMenu();"
                         style="background: #FAF5FF; color: #7E22CE; border-color: #E9D5FF;">
                         <i data-lucide="scan-line"></i>
@@ -254,6 +260,11 @@
             <button class="nav-tab-btn" id="tabConverterBtn" data-tab="converter" onclick="switchTab('converter')">
                 <i data-lucide="file-spreadsheet"></i>
                 <span>PDF कनवर्टर (PDF to Excel)</span>
+            </button>
+            <button class="nav-tab-btn" id="tabDbUploadBtn" data-tab="db-upload" onclick="switchTab('db-upload')"
+                style="display: none;">
+                <i data-lucide="database-zap" style="color: #0284C7;"></i>
+                <span>📥 डेटाबेस अपलोड (DB Upload)</span>
             </button>
             <button class="nav-tab-btn" id="tabDatabaseBtn" data-tab="database" onclick="switchTab('database')">
                 <i data-lucide="database"></i>
@@ -287,6 +298,12 @@
                 <span>🏛️ पंचायत / निकाय तुलना</span>
                 <span class="nav-tab-badge" id="navPanchayatCountBadge"
                     style="background: rgba(99, 102, 241, 0.15); color: #4F46E5; display: none;">0</span>
+            </button>
+            <button class="nav-tab-btn" id="tabForm6Btn" data-tab="form6" onclick="switchTab('form6')">
+                <i data-lucide="file-text" style="color: #059669;"></i>
+                <span>📝 फॉर्म 6 (आधार)</span>
+                <span class="nav-tab-badge" id="navForm6CountBadge"
+                    style="background: rgba(5, 150, 105, 0.16); color: #065F46; display: none;">0</span>
             </button>
             <a href="/caste-analytics" target="_blank" class="nav-tab-btn" id="navCasteAnalyticsBtn"
                 style="text-decoration: none; color: inherit;"
@@ -366,10 +383,16 @@
                     <h3 style="margin: 28px 0 16px; color: #374151; font-size: 1.1rem;">⚡ त्वरित कार्य (Quick Actions)
                     </h3>
                     <div class="dashboard-quick-actions">
-                        <div class="quick-action-card" onclick="switchTab('converter')">
+                        <div class="quick-action-card" id="qaPdfScanCard" onclick="switchTab('converter')">
                             <div class="qa-icon" style="background: linear-gradient(135deg, #3b82f6, #1d4ed8);"><i
                                     data-lucide="upload"></i></div>
                             <div class="qa-text">PDF अपलोड करें</div>
+                        </div>
+                        <div class="quick-action-card" id="qaDbUploadCard" onclick="switchTab('db-upload')"
+                            style="display: none;">
+                            <div class="qa-icon" style="background: linear-gradient(135deg, #0284c7, #0369a1);"><i
+                                    data-lucide="database-zap"></i></div>
+                            <div class="qa-text">📥 डेटाबेस अपलोड करें</div>
                         </div>
                         <div class="quick-action-card" onclick="switchTab('database')">
                             <div class="qa-icon" style="background: linear-gradient(135deg, #10b981, #059669);"><i
@@ -1185,6 +1208,129 @@
                     </div>
                 </section>
             </div> <!-- /#converterView -->
+
+            <!-- VIEW 1B: DEDICATED DATABASE UPLOAD (.db) (Active when PDF Scan is restricted or via tab) -->
+            <div id="dbUploadView" style="display: none;">
+                <section class="section-card" style="max-width: 820px; margin: 0 auto; padding: 28px;">
+                    <div
+                        style="display: flex; align-items: center; gap: 14px; margin-bottom: 18px; border-bottom: 1px solid #E2E8F0; padding-bottom: 16px;">
+                        <div
+                            style="width: 48px; height: 48px; border-radius: 12px; background: linear-gradient(135deg, #0284C7, #0369A1); color: white; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                            <i data-lucide="database-zap" style="width: 26px; height: 26px;"></i>
+                        </div>
+                        <div>
+                            <h2 style="margin: 0; font-size: 1.35rem; color: #0F172A;">📥 मतदाता डेटाबेस अपलोड करें (.db
+                                SQLite Upload)</h2>
+                            <p style="margin: 4px 0 0; font-size: 0.88rem; color: #475569;">तैयार की गई मतदाता सूची की
+                                <code>.db</code> / <code>.sqlite</code> फ़ाइल को सीधे सिस्टम में लोड व सक्रिय करें
+                            </p>
+                        </div>
+                    </div>
+
+                    <form id="dbDirectUploadForm" onsubmit="handleDirectDbUpload(event)">
+                        <!-- Dropzone -->
+                        <div id="dbUploadDropzone" onclick="document.getElementById('dbDirectUploadInput')?.click()"
+                            style="border: 2px dashed #94A3B8; border-radius: 14px; padding: 34px 20px; text-align: center; background: #F8FAFC; cursor: pointer; transition: all 0.2s ease; margin-bottom: 20px;">
+                            <div style="font-size: 2.4rem; margin-bottom: 8px;">🗄️</div>
+                            <div id="dbUploadDropTitle" style="font-size: 1.05rem; font-weight: 700; color: #1E293B;">
+                                डेटाबेस फ़ाइल (.db) यहाँ खींचकर छोड़ें या क्लिक करें</div>
+                            <div id="dbUploadSelectedFileLabel"
+                                style="font-size: 0.85rem; color: #64748B; margin-top: 6px;">केवल मान्य SQLite मतदाता
+                                डेटाबेस (.db / .sqlite) समर्थित हैं</div>
+                            <input type="file" id="dbDirectUploadInput" accept=".db,.sqlite,.sqlite3"
+                                style="display: none;" required>
+                        </div>
+
+                        <!-- Upload Mode -->
+                        <div
+                            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 18px;">
+                            <label
+                                style="border: 1.5px solid #CBD5E1; border-radius: 10px; padding: 12px 14px; cursor: pointer; display: flex; align-items: flex-start; gap: 10px; background: #FFFFFF;">
+                                <input type="radio" name="dbUploadMode" value="new" checked
+                                    onchange="toggleDbUploadModeFields()"
+                                    style="margin-top: 4px; accent-color: #0284C7;">
+                                <div>
+                                    <div style="font-weight: 700; color: #0F172A; font-size: 0.92rem;">➕ नया डेटाबेस
+                                        जोड़ें (Create New)</div>
+                                    <div style="font-size: 0.78rem; color: #64748B; margin-top: 2px;">मौजूदा डेटाबेस
+                                        सुरक्षित रहेंगे और यह नया डेटाबेस सूची में जुड़ जाएगा।</div>
+                                </div>
+                            </label>
+                            <label
+                                style="border: 1.5px solid #CBD5E1; border-radius: 10px; padding: 12px 14px; cursor: pointer; display: flex; align-items: flex-start; gap: 10px; background: #FFFFFF;">
+                                <input type="radio" name="dbUploadMode" value="replace"
+                                    onchange="toggleDbUploadModeFields()"
+                                    style="margin-top: 4px; accent-color: #DC2626;">
+                                <div>
+                                    <div style="font-weight: 700; color: #0F172A; font-size: 0.92rem;">🔄 चयनित डेटाबेस
+                                        बदलें (Replace Existing)</div>
+                                    <div style="font-size: 0.78rem; color: #64748B; margin-top: 2px;">पुराने डेटाबेस का
+                                        स्वतः बैकअप लेकर उसे नई फ़ाइल से अपडेट करें।</div>
+                                </div>
+                            </label>
+                        </div>
+
+                        <div id="dbUploadNewFields"
+                            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 16px;">
+                            <div>
+                                <label for="dbUploadNameInput"
+                                    style="display: block; font-size: 0.84rem; font-weight: 700; color: #334155; margin-bottom: 6px;">नए
+                                    डेटाबेस का नाम (Database Name) *</label>
+                                <input type="text" id="dbUploadNameInput" class="custom-input"
+                                    placeholder="उदा. SIR 2027 बबराला / विधानसभा 113">
+                            </div>
+                            <div>
+                                <label for="dbUploadDescInput"
+                                    style="display: block; font-size: 0.84rem; font-weight: 700; color: #334155; margin-bottom: 6px;">विवरण
+                                    (Description - वैकल्पिक)</label>
+                                <input type="text" id="dbUploadDescInput" class="custom-input"
+                                    placeholder="उदा. संभल / गुन्नौर मतदाता डेटा">
+                            </div>
+                        </div>
+
+                        <div id="dbUploadReplaceFields" style="display: none; margin-bottom: 16px;">
+                            <label for="dbUploadTargetSelect"
+                                style="display: block; font-size: 0.84rem; font-weight: 700; color: #334155; margin-bottom: 6px;">किस
+                                मौजूदा डेटाबेस को बदलना है? *</label>
+                            <select id="dbUploadTargetSelect" class="custom-select"
+                                style="width: 100%; font-weight: 600;"></select>
+                        </div>
+
+                        <div
+                            style="display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 20px; padding: 12px 14px; background: #F0F9FF; border: 1px solid #BAE6FD; border-radius: 10px;">
+                            <label
+                                style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #0369A1; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="dbUploadSetDefaultSearch" checked
+                                    style="accent-color: #0284C7;">
+                                <span>अपलोड होते ही डिफ़ॉल्ट सर्च DB सेट करें</span>
+                            </label>
+                            <label
+                                style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #0369A1; font-weight: 600; cursor: pointer;">
+                                <input type="checkbox" id="dbUploadSetActiveTarget" checked
+                                    style="accent-color: #0284C7;">
+                                <span>मुख्य सक्रिय डेटाबेस (Active DB) सेट करें</span>
+                            </label>
+                        </div>
+
+                        <div
+                            style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+                            <button type="submit" id="dbUploadSubmitBtn" class="btn-primary"
+                                style="padding: 12px 26px; font-size: 0.96rem; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; background: linear-gradient(135deg, #0284C7, #0369A1); border: none; border-radius: 10px;">
+                                <i data-lucide="upload-cloud" style="width: 18px; height: 18px;"></i>
+                                <span id="dbUploadSubmitText">डेटाबेस अपलोड व सक्रिय करें</span>
+                            </button>
+                            <button type="button" class="btn-outline" onclick="switchTab('database')"
+                                style="padding: 10px 18px; font-weight: 600;">
+                                🔍 मतदाता खोज पर जाएं
+                            </button>
+                        </div>
+
+                        <div id="dbUploadResultBanner"
+                            style="display: none; margin-top: 18px; padding: 14px 16px; border-radius: 10px; font-size: 0.9rem; font-weight: 600;">
+                        </div>
+                    </form>
+                </section>
+            </div> <!-- /#dbUploadView -->
 
             <!-- VIEW 2: MASTER DATABASE SEARCH & INQUIRY -->
             <div id="databaseView" style="display: none;">
@@ -2104,6 +2250,9 @@
                             <select id="auditActionFilter"
                                 style="padding: 8px 14px; border-radius: var(--radius-md); border: 1px solid #e2e8f0; background: white; font-size: 0.9rem; cursor: pointer;">
                                 <option value="">सभी गतिविधियाँ (All Actions)</option>
+                                <option value="family_view">👨‍👩‍👧‍👦 परिवार देखा</option>
+                                <option value="search_voter">🔍 मतदाता खोज (मिले)</option>
+                                <option value="search_not_found">❌ खोज (नहीं मिले)</option>
                                 <option value="update_voter">✏️ मतदाता अपडेट</option>
                                 <option value="delete_voter">🗑️ मतदाता हटाया</option>
                                 <option value="delete_batch">🗑️ बैच डिलीट</option>
@@ -3504,6 +3653,105 @@
                     </div>
                 </div>
             </div> <!-- /#panchayatView -->
+
+            <!-- VIEW 8: FORM 6 AADHAAR APPLICATIONS & SINGLE-A4 PRINT MANAGER (ADMIN + OPERATOR) -->
+            <div id="form6View" style="display: none;">
+                <section class="section-card" style="background: linear-gradient(135deg, #064E3B 0%, #065F46 55%, #047857 100%); color: #FFFFFF; padding: 22px 24px; border-radius: 14px; margin-bottom: 18px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap;">
+                        <div>
+                            <h2 style="margin: 0 0 4px 0; font-size: 1.32rem; color: #FFFFFF;">📝 फॉर्म 6 आवेदन प्रबंधन — आधार स्कैन एवं A4 प्रिंट</h2>
+                            <p style="margin: 0; font-size: 0.85rem; color: #D1FAE5;">
+                                लॉगिन यूजर द्वारा परिवार खोज में न मिले सदस्यों के आधार कार्ड (दोनों तरफ ≤ 2 MB) से स्वतः भरे गए हैंडराइटिंग फॉर्म 6 — कभी भी देखें व सरकारी पेरफोरमा में एक पेज A4 प्रिंट निकालें।
+                            </p>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <span id="form6OcrStatusPill" style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.3); padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;">स्कैन स्थिति जांची जा रही है...</span>
+                            <button type="button" onclick="loadForm6Applications()" class="btn-outline" style="background: #FFFFFF; color: #065F46; border: none; font-weight: 800; padding: 8px 14px;">
+                                🔄 रिफ्रेश करें
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- KPI Strip -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px;">
+                    <div class="stat-card" style="padding: 14px; border-left: 4px solid #047857;">
+                        <div style="font-size: 0.78rem; color: #64748B; font-weight: 700;">कुल फॉर्म 6 आवेदन</div>
+                        <div id="f6StatTotal" style="font-size: 1.55rem; font-weight: 800; color: #0F172A;">0</div>
+                    </div>
+                    <div class="stat-card" style="padding: 14px; border-left: 4px solid #D97706;">
+                        <div style="font-size: 0.78rem; color: #64748B; font-weight: 700;">प्रिंट प्रतीक्षारत</div>
+                        <div id="f6StatPending" style="font-size: 1.55rem; font-weight: 800; color: #B45309;">0</div>
+                    </div>
+                    <div class="stat-card" style="padding: 14px; border-left: 4px solid #2563EB;">
+                        <div style="font-size: 0.78rem; color: #64748B; font-weight: 700;">प्रिंट किए गए</div>
+                        <div id="f6StatPrinted" style="font-size: 1.55rem; font-weight: 800; color: #1D4ED8;">0</div>
+                    </div>
+                    <div class="stat-card" style="padding: 14px; border-left: 4px solid #16A34A;">
+                        <div style="font-size: 0.78rem; color: #64748B; font-weight: 700;">ECI जमा / पूर्ण</div>
+                        <div id="f6StatCompleted" style="font-size: 1.55rem; font-weight: 800; color: #15803D;">0</div>
+                    </div>
+                    <div class="stat-card" style="padding: 14px; border-left: 4px solid #6366F1;">
+                        <div style="font-size: 0.78rem; color: #64748B; font-weight: 700;">आधार फोटो स्टोरेज</div>
+                        <div id="f6StatStorage" style="font-size: 1.35rem; font-weight: 800; color: #4338CA;">0 KB</div>
+                    </div>
+                </div>
+
+                <!-- Filters Bar -->
+                <section class="section-card" style="padding: 14px 16px; margin-bottom: 16px;">
+                    <div style="display: grid; grid-template-columns: 1.8fr 1fr 0.8fr 1.15fr auto; gap: 10px; align-items: end;">
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">आवेदक / संबंधी / आधार / यूज़र से खोजें</label>
+                            <input type="text" id="form6SearchInput" class="custom-input" placeholder="नाम, आधार नं०, संबंधी का नाम, संदर्भ कोड..." onkeydown="if(event.key==='Enter'){loadForm6Applications();}" style="width: 100%;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">स्थिति (Status)</label>
+                            <select id="form6StatusFilter" class="custom-select" onchange="loadForm6Applications()" style="width: 100%;">
+                                <option value="all">समस्त स्थिति</option>
+                                <option value="pending">प्रिंट प्रतीक्षारत (Pending)</option>
+                                <option value="printed">प्रिंटेड (Printed)</option>
+                                <option value="submitted_eci">ECI पोर्टल जमा (Submitted)</option>
+                                <option value="completed">पूर्ण (Completed)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">भाग संख्या (Part No.)</label>
+                            <input type="text" id="form6PartFilter" class="custom-input" placeholder="सभी (या जैसे: 217)" onkeydown="if(event.key==='Enter'){loadForm6Applications();}" style="width: 100%;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #1E3A8A; margin-bottom: 4px;">✍️ लिखावट फॉन्ट (प्रिंट)</label>
+                            <select id="adminF6ListFontSelect" onchange="window.changeAdminF6Font(this.value)" class="custom-select" style="width: 100%; border-color: #93C5FD; font-weight: 700; color: #1E3A8A;">
+                                <option value="kalam" selected>Kalam (हस्तलेखन — डिफ़ॉल्ट)</option>
+                            </select>
+                        </div>
+                        <button type="button" onclick="loadForm6Applications()" class="btn-primary" style="padding: 9px 18px;">
+                            🔍 खोजें
+                        </button>
+                    </div>
+                </section>
+
+                <!-- Applications Table -->
+                <section class="section-card" style="padding: 0; overflow: hidden;">
+                    <div class="table-responsive" style="overflow-x: auto;">
+                        <table class="voter-table" style="width: 100%; border-collapse: collapse;">
+                            <thead>
+                                <tr>
+                                    <th>संदर्भ / दिनांक</th>
+                                    <th>आवेदक व संबंध</th>
+                                    <th>आधार नं० व फोटो साइज</th>
+                                    <th>संबंधी मतदाता (भाग / क्र०)</th>
+                                    <th>जमाकर्ता यूज़र</th>
+                                    <th>स्थिति</th>
+                                    <th style="text-align: right;">कार्य (View / A4 Print)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="form6TableBody">
+                                <tr><td colspan="7" style="text-align:center; padding: 30px; color: #64748B;">लोड हो रहा है...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            </div> <!-- /#form6View -->
         </main>
 
         <!-- Edit Modal -->
@@ -4660,6 +4908,12 @@
                             <div id="auditStatSearchers" style="font-size:1.35rem; font-weight:900; color:#5B21B6;">0
                             </div>
                         </div>
+                        <div
+                            style="background:#FDF4FF; border:1px solid #E9D5FF; border-radius:10px; padding:10px 12px;">
+                            <div style="font-size:0.75rem; color:#7E22CE; font-weight:700;">👨‍👩‍👧‍👦 परिवार देखे</div>
+                            <div id="auditStatFamilyViews" style="font-size:1.35rem; font-weight:900; color:#6B21A8;">0
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Filter & Action Toolbar -->
@@ -4672,7 +4926,7 @@
                                 <option value="all">🌐 सभी अभियान एक साथ</option>
                             </select>
                             <button type="button" id="auditTabAll" onclick="switchCampaignAuditStatus('all')"
-                                class="btn-primary" style="font-size:0.78rem; padding:6px 12px;">📋 सभी खोज</button>
+                                class="btn-primary" style="font-size:0.78rem; padding:6px 12px;">📋 सभी</button>
                             <button type="button" id="auditTabFound" onclick="switchCampaignAuditStatus('found')"
                                 class="btn-secondary" style="font-size:0.78rem; padding:6px 12px;">✅ मतदाता
                                 मिले</button>
@@ -4680,6 +4934,9 @@
                                 class="btn-secondary"
                                 style="font-size:0.78rem; padding:6px 12px; color:#B91C1C; border-color:#FECACA;">❌ नहीं
                                 मिले नाम</button>
+                            <button type="button" id="auditTabFamilyView" onclick="switchCampaignAuditStatus('family_view')"
+                                class="btn-secondary"
+                                style="font-size:0.78rem; padding:6px 12px; color:#7E22CE; border-color:#E9D5FF;">👨‍👩‍👧‍👦 परिवार देखे</button>
                         </div>
                         <div style="display:flex; gap:6px; flex:1; min-width:240px; max-width:460px;">
                             <input type="text" id="campaignAuditSearchInput" oninput="debouncedLoadCampaignAuditLogs()"
@@ -4710,6 +4967,91 @@
                     <!-- Pagination -->
                     <div id="campaignAuditPagination"
                         style="display:flex; align-items:center; justify-content:space-between; font-size:0.82rem; color:#475569;">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Admin Audit Re-Search Modal (Edit Not-Found / Mismatched Voter Query & Search Again) -->
+        <div class="modal-backdrop" id="auditReSearchModal" style="display: none; z-index: 1200;">
+            <div class="modal-card"
+                style="max-width: 880px; width: 95%; max-height: 90vh; display: flex; flex-direction: column;">
+                <div class="modal-header"
+                    style="background: linear-gradient(135deg, #0F766E 0%, #0369A1 100%); color: white; border-radius: 12px 12px 0 0; padding: 14px 20px;">
+                    <div class="modal-title" style="color: white; display: flex; align-items: center; gap: 10px;">
+                        <span style="font-size: 1.25rem;">✏️</span>
+                        <div>
+                            <h3 style="margin: 0; font-size: 1.05rem; font-weight: 800; color: white;">विवरण बदलकर पुनः मतदाता खोजें (एडमिन)</h3>
+                            <div style="font-size: 0.75rem; color: #E0F2FE;">न मिले या अधूरे नाम/पिता/भाग में बदलाव करके तुरंत डेटाबेस खोज व परिवार जांच करें</div>
+                        </div>
+                    </div>
+                    <button type="button" class="close-btn" onclick="window.closeAuditReSearchModal()" style="color: white;"><i
+                            data-lucide="x"></i></button>
+                </div>
+                <div class="modal-body" style="padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;">
+                    <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:10px; padding:12px;">
+                        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:10px;">
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">डेटाबेस (Database)</label>
+                                <select id="auditRsDbSelect" class="custom-select" style="width:100%; font-size:0.82rem; padding:6px 8px;"></select>
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">मतदाता का नाम</label>
+                                <input type="text" id="auditRsName" class="custom-input" placeholder="नाम लिखें या सुधारें..." style="width:100%; font-size:0.84rem; padding:6px 9px;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">पिता / पति का नाम</label>
+                                <input type="text" id="auditRsRelationName" class="custom-input" placeholder="पिता/पति का नाम..." style="width:100%; font-size:0.84rem; padding:6px 9px;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">EPIC नं०</label>
+                                <input type="text" id="auditRsEpic" class="custom-input" placeholder="EPIC नं०..." style="width:100%; font-size:0.84rem; padding:6px 9px; text-transform:uppercase;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">भाग संख्या (Part No)</label>
+                                <input type="text" id="auditRsPart" class="custom-input" placeholder="जैसे: 216 (खाली = सभी)" style="width:100%; font-size:0.84rem; padding:6px 9px;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">मकान नं० (House No)</label>
+                                <input type="text" id="auditRsHouse" class="custom-input" placeholder="मकान नं०..." style="width:100%; font-size:0.84rem; padding:6px 9px;">
+                            </div>
+                            <div>
+                                <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">विधान सभा (Assembly)</label>
+                                <input type="text" id="auditRsAssembly" class="custom-input" placeholder="खाली = सभी विधान सभा" style="width:100%; font-size:0.84rem; padding:6px 9px;">
+                            </div>
+                            <div style="display:flex; gap:6px;">
+                                <div style="flex:1;">
+                                    <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">लिंग</label>
+                                    <select id="auditRsGender" class="custom-select" style="width:100%; font-size:0.82rem; padding:6px 6px;">
+                                        <option value="all">सभी</option>
+                                        <option value="पुरुष">पुरुष</option>
+                                        <option value="महिला">महिला</option>
+                                    </select>
+                                </div>
+                                <div style="width:65px;">
+                                    <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">न्यून० आयु</label>
+                                    <input type="number" id="auditRsMinAge" class="custom-input" placeholder="18" style="width:100%; font-size:0.82rem; padding:6px 6px;">
+                                </div>
+                                <div style="width:65px;">
+                                    <label style="display:block; font-size:0.75rem; font-weight:700; color:#334155; margin-bottom:4px;">अधि० आयु</label>
+                                    <input type="number" id="auditRsMaxAge" class="custom-input" placeholder="99" style="width:100%; font-size:0.82rem; padding:6px 6px;">
+                                </div>
+                            </div>
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; padding-top:8px; border-top:1px dashed #CBD5E1;">
+                            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                <button type="button" onclick="window.tweakAuditReSearch('first_name_only')" class="btn-secondary" style="font-size:0.72rem; padding:4px 8px;">✂️ नाम का केवल पहला शब्द रखें</button>
+                                <button type="button" onclick="window.tweakAuditReSearch('clear_part')" class="btn-secondary" style="font-size:0.72rem; padding:4px 8px;">🌐 सभी भागों में खोजें</button>
+                                <button type="button" onclick="window.tweakAuditReSearch('clear_rel')" class="btn-secondary" style="font-size:0.72rem; padding:4px 8px;">🧹 पिता/पति हटाएं</button>
+                                <button type="button" onclick="window.tweakAuditReSearch('clear_house')" class="btn-secondary" style="font-size:0.72rem; padding:4px 8px;">🏠 मकान नं० हटाएं</button>
+                            </div>
+                            <button type="button" onclick="window.executeAuditReSearch()" class="btn-primary" style="padding:7px 18px; font-size:0.86rem; background:#0F766E; border:none;">
+                                🔍 परिवर्तित विवरण से पुनः खोजें
+                            </button>
+                        </div>
+                    </div>
+                    <div id="auditRsResultsContainer" style="border:1px solid #E2E8F0; border-radius:10px; background:#FFFFFF; min-height:110px; padding:10px;">
+                        <div style="padding:20px; text-align:center; color:#64748B; font-size:0.84rem;">विवरण में आवश्यकतानुसार परिवर्तन करके <strong>"परिवर्तित विवरण से पुनः खोजें"</strong> दबाएं।</div>
                     </div>
                 </div>
             </div>
@@ -5387,7 +5729,8 @@
                             </div>
                             <div class="print-format-title">डोर-टू-डोर मतदाता पर्चियां</div>
                             <div class="print-format-desc">
-                                रंगीन आकर्षक "मतदाता सूचना पर्ची" (आपका मत, आपका अधिकार + मतदान अपील)। A4 पर 6 या 8 पर्चियां प्रति पेज।
+                                रंगीन आकर्षक "मतदाता सूचना पर्ची" (आपका मत, आपका अधिकार + मतदान अपील)। A4 पर 6 या 8
+                                पर्चियां प्रति पेज।
                             </div>
                             <span class="print-format-badge" id="pfcSlipsBadge">✂️ पर्ची वितरण (6 / 8 प्रति पेज)</span>
                         </div>
@@ -5396,14 +5739,19 @@
                     <!-- Slips Per Page Selector (Shown when 'slips' format is selected) -->
                     <div id="printSlipsLayoutRow"
                         style="display: none; background: #EFF6FF; border: 1.5px solid #93C5FD; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-                        <span style="font-size: 0.85rem; font-weight: 800; color: #1E3A8A;">🎫 डोर-टू-डोर पर्ची लेआउट (प्रति A4 पृष्ठ):</span>
+                        <span style="font-size: 0.85rem; font-weight: 800; color: #1E3A8A;">🎫 डोर-टू-डोर पर्ची लेआउट
+                            (प्रति A4 पृष्ठ):</span>
                         <div style="display: flex; gap: 14px; flex-wrap: wrap;">
-                            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer; background: #FFFFFF; padding: 5px 12px; border-radius: 6px; border: 1px solid #BFDBFE;">
-                                <input type="radio" name="dbSlipsPerPage" value="6" checked onchange="updateDbPrintEstimates()" style="accent-color: #1E3A8A;">
+                            <label
+                                style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer; background: #FFFFFF; padding: 5px 12px; border-radius: 6px; border: 1px solid #BFDBFE;">
+                                <input type="radio" name="dbSlipsPerPage" value="6" checked
+                                    onchange="updateDbPrintEstimates()" style="accent-color: #1E3A8A;">
                                 <span>6 पर्ची प्रति पेज (2×3 बड़ा स्पष्ट आकार)</span>
                             </label>
-                            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer; background: #FFFFFF; padding: 5px 12px; border-radius: 6px; border: 1px solid #BFDBFE;">
-                                <input type="radio" name="dbSlipsPerPage" value="8" onchange="updateDbPrintEstimates()" style="accent-color: #1E3A8A;">
+                            <label
+                                style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; font-weight: 700; color: #0F172A; cursor: pointer; background: #FFFFFF; padding: 5px 12px; border-radius: 6px; border: 1px solid #BFDBFE;">
+                                <input type="radio" name="dbSlipsPerPage" value="8" onchange="updateDbPrintEstimates()"
+                                    style="accent-color: #1E3A8A;">
                                 <span>8 पर्ची प्रति पेज (2×4 सघन आकार)</span>
                             </label>
                         </div>
@@ -5449,7 +5797,7 @@
                     <div
                         style="background: white; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 20px; align-items: center;">
                         <span style="font-size: 0.85rem; font-weight: 700; color: #1E293B;">अतिरिक्त सेटिंग्स:</span>
-                        <label
+                        <label id="dbPrintCasteWrap"
                             style="display: flex; align-items: center; gap: 6px; font-size: 0.84rem; cursor: pointer; color: #334155;">
                             <input type="checkbox" id="printOptShowCaste" checked
                                 style="accent-color: var(--primary, #FF6B00);">
@@ -5496,28 +5844,40 @@
         </div>
 
         <!-- Modal: DB Family Votes Viewer (Same-Part + Cross-Part Nagar/Gram) -->
-        <div class="modal-backdrop db-family-modal-backdrop" id="dbFamilyVotesModal" style="display: none;">
+        <div class="modal-backdrop db-family-modal-backdrop" id="dbFamilyVotesModal" style="display: none; z-index: 1260;">
             <div class="modal-card db-family-modal-card">
                 <div class="modal-header db-family-modal-header">
-                    <h3 style="margin: 0; color: #fff; display: flex; align-items: center; gap: 8px; font-size: 1.05rem;">
+                    <h3
+                        style="margin: 0; color: #fff; display: flex; align-items: center; gap: 8px; font-size: 1.05rem;">
                         <span>👨‍👩‍👧‍👦</span>
                         <span id="dbFamilyModalTitle">परिवार के सभी वोट</span>
                     </h3>
-                    <button class="modal-close db-family-modal-close" type="button" onclick="window.closeDbFamilyModal()" aria-label="बंद करें">&times;</button>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                        <button class="modal-close db-family-modal-max-btn" id="dbFamilyMaxBtn" type="button"
+                            onclick="window.toggleDbFamilyMaximize()" title="बड़ी स्क्रीन पर देखें (Maximize)"
+                            aria-label="बड़ी स्क्रीन पर देखें">⛶</button>
+                        <button class="modal-close db-family-modal-close" type="button"
+                            onclick="window.closeDbFamilyModal()" aria-label="बंद करें">&times;</button>
+                    </div>
                 </div>
                 <div class="modal-body db-family-modal-body" id="dbFamilyModalBody">
                     <div style="text-align:center; padding:30px; color:#64748b;">लोड हो रहा है...</div>
                 </div>
                 <div class="modal-footer db-family-modal-footer" id="dbFamilyModalFooter">
                     <div class="db-family-print-btns">
-                        <button class="btn btn-primary" type="button" id="dbFamilyPrintSameBtn" onclick="window.printDbFamilySlips('same')" style="background: linear-gradient(135deg, #15803d, #16a34a); border: none; font-size: 0.85rem; padding: 8px 14px;">
+                        <button class="btn btn-primary" type="button" id="dbFamilyPrintSameBtn"
+                            onclick="window.printDbFamilySlips('same')"
+                            style="background: linear-gradient(135deg, #15803d, #16a34a); border: none; font-size: 0.85rem; padding: 8px 14px;">
                             🖨️ समान भाग की A4 पर्चियां प्रिंट करें
                         </button>
-                        <button class="btn btn-outline" type="button" id="dbFamilyPrintAllBtn" onclick="window.printDbFamilySlips('all')" style="border-color: #d97706; color: #b45309; background: #fffbeb; font-size: 0.85rem; padding: 8px 14px; display: none;">
+                        <button class="btn btn-outline" type="button" id="dbFamilyPrintAllBtn"
+                            onclick="window.printDbFamilySlips('all')"
+                            style="border-color: #d97706; color: #b45309; background: #fffbeb; font-size: 0.85rem; padding: 8px 14px; display: none;">
                             🖨️ नगर/ग्राम सहित सभी पर्चियां प्रिंट करें
                         </button>
                     </div>
-                    <button class="btn btn-outline db-family-close-btn" type="button" onclick="window.closeDbFamilyModal()">← वापस / बंद करें</button>
+                    <button class="btn btn-outline db-family-close-btn" type="button"
+                        onclick="window.closeDbFamilyModal()">← वापस / बंद करें</button>
                 </div>
             </div>
         </div>
@@ -5995,16 +6355,6 @@
                                     style="width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #CBD5E1; font-size: 0.88rem; background: white;">
                             </div>
                         </div>
-                    </form>
-                </div>
-
-                <div class="modal-footer"
-                    style="padding: 14px 24px; background: white; border-top: 1px solid #E2E8F0; display: flex; justify-content: space-between; align-items: center;">
-                    <button type="button" class="btn-outline" onclick="closePanchayatBulkEditModal()"
-                        style="padding: 8px 18px; border-radius: 8px; font-weight: 600; cursor: pointer;">
-                        रद्द करें
-                    </button>
-                    <button type="button" class="btn-primary" id="btnSubmitPanchayatBulkEdit"
                         onclick="submitPanchayatBulkEdit()"
                         style="padding: 9px 24px; font-size: 0.9rem; font-weight: 700; border-radius: 8px; background: #4338CA; border: none; color: white; cursor: pointer; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 6px -1px rgba(67, 56, 202, 0.25);">
                         <i data-lucide="check" style="width: 16px; height: 16px;"></i>
@@ -6550,10 +6900,110 @@
     <!-- Global Caste Determination Popover Tooltip -->
     <div id="globalCasteTooltip" class="global-caste-tooltip" style="display: none;"></div>
 
+    <!-- Form 6 Handwritten Preview, Edit & Single-A4 Print Modal -->
+    <div id="adminForm6DetailModal" class="modal-backdrop" style="display: none; z-index: 2500;">
+        <div class="modal-card" style="max-width: 980px; width: 96%; max-height: 92vh; display: flex; flex-direction: column;">
+            <div class="modal-header" style="background: linear-gradient(135deg, #065F46, #047857); color: #FFFFFF;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 1.35rem;">📝</span>
+                    <div>
+                        <h3 id="adminF6ModalTitle" style="margin: 0; color: #FFFFFF;">प्ररूप-6 (Form-6) — सरकारी पेरफोरमा व एक-पेज A4 प्रिंट</h3>
+                        <div id="adminF6ModalSub" style="font-size: 0.78rem; color: #D1FAE5;">आधार कार्ड (आगे/पीछे) व संबंधी विवरण सहित</div>
+                    </div>
+                </div>
+                <button type="button" class="close-btn" onclick="window.closeAdminForm6Modal()" style="color: #FFFFFF;">✕</button>
+            </div>
+            <div class="modal-body" style="overflow-y: auto; padding: 14px 16px; flex: 1;">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" id="adminF6TabPreviewBtn" onclick="window.switchAdminF6Tab('preview')" class="btn-primary" style="padding: 7px 14px; font-size: 0.82rem;">
+                            ✍️ हैंडराइटिंग प्ररूप-6 + आधार (A4 पूर्वावलोकन)
+                        </button>
+                        <button type="button" id="adminF6TabEditBtn" onclick="window.switchAdminF6Tab('edit')" class="btn-outline" style="padding: 7px 14px; font-size: 0.82rem;">
+                            ✏️ विवरण सुधारें / स्थिति बदलें
+                        </button>
+                        <button type="button" onclick="window.rotateAdminForm6Image('front')" class="btn-outline" style="padding: 6px 10px; font-size: 0.78rem;" title="आधार कार्ड आगे का फोटो 90° घुमाएँ">
+                            ↻ आगे 90°
+                        </button>
+                        <button type="button" onclick="window.rotateAdminForm6Image('back')" class="btn-outline" style="padding: 6px 10px; font-size: 0.78rem;" title="आधार कार्ड पीछे का फोटो 90° घुमाएँ">
+                            ↻ पीछे 90°
+                        </button>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <label for="adminF6FontSelect" style="font-size: 0.78rem; font-weight: 700; color: #1E3A8A;">✍️ फॉन्ट:</label>
+                        <select id="adminF6FontSelect" onchange="window.changeAdminF6Font(this.value)" class="custom-select" style="padding: 5px 8px; font-size: 0.78rem; font-weight: 700; color: #1E3A8A; border-color: #93C5FD;">
+                            <option value="kalam" selected>Kalam (हस्तलेखन — डिफ़ॉल्ट)</option>
+                        </select>
+                        <label style="font-size: 0.78rem; font-weight: 700; color: #334155;">स्थिति:</label>
+                        <select id="adminF6StatusSelect" onchange="window.updateAdminForm6Status(this.value)" class="custom-select" style="padding: 5px 10px; font-size: 0.8rem;">
+                            <option value="pending">प्रिंट प्रतीक्षारत (Pending)</option>
+                            <option value="printed">प्रिंटेड (Printed)</option>
+                            <option value="submitted_eci">ECI जमा (Submitted)</option>
+                            <option value="completed">पूर्ण (Completed)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="adminF6PreviewWrap" style="background: #F1F5F9; padding: 10px; border-radius: 10px; border: 1px solid #CBD5E1; overflow-x: auto;"></div>
+
+                <div id="adminF6EditWrap" style="display: none; background: #F8FAFC; padding: 14px; border-radius: 10px; border: 1px solid #CBD5E1;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; font-size: 0.82rem;">
+                        <div><label style="font-weight:700;display:block;">आवेदक नाम (हिंदी) *</label><input type="text" id="af6_applicant_name_hi" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">Applicant Name (English)</label><input type="text" id="af6_applicant_name_en" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंध प्रकार</label><select id="af6_relation_type" class="custom-select" style="width:100%;"><option value="पिता">पिता</option><option value="पति">पति</option><option value="माता">माता</option><option value="पत्नी">पत्नी</option><option value="अन्य">अन्य</option></select></div>
+                        <div><label style="font-weight:700;display:block;">रिश्तेदार नाम (हिंदी)</label><input type="text" id="af6_relative_name_hi" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">Relative Name (English)</label><input type="text" id="af6_relative_name_en" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">लिंग</label><select id="af6_gender" class="custom-select" style="width:100%;"><option value="पुरुष">पुरुष</option><option value="महिला">महिला</option><option value="तृतीय लिंग">तृतीय लिंग</option></select></div>
+                        <div><label style="font-weight:700;display:block;">जन्म तिथि (DOB)</label><input type="text" id="af6_dob" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">आयु (वर्ष)</label><input type="number" id="af6_age" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">आधार नंबर</label><input type="text" id="af6_aadhaar_number" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">मोबाइल</label><input type="text" id="af6_mobile" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">ई-मेल</label><input type="email" id="af6_email" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">विधानसभा</label><input type="text" id="af6_assembly" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">भाग संख्या (Part No.)</label><input type="text" id="af6_part_no" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">मतदान केंद्र (Polling Station)</label><input type="text" id="af6_polling_station" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">मकान सं०</label><input type="text" id="af6_house_no" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">गली / मोहल्ला</label><input type="text" id="af6_street_locality" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">गाँव / शहर</label><input type="text" id="af6_village_town" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">डाकघर</label><input type="text" id="af6_post_office" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">तहसील</label><input type="text" id="af6_tehsil" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">जिला</label><input type="text" id="af6_district" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">राज्य</label><input type="text" id="af6_state" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">पिन कोड</label><input type="text" id="af6_pincode" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">जन्म स्थान (घोषणा)</label><input type="text" id="af6_birth_place" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">निवास अवधि (मास/वर्ष से)</label><input type="text" id="af6_residence_since" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">दिव्यांगता (वैकल्पिक)</label><input type="text" id="af6_disability" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंधी का नाम (नीचे प्रिंट हेतु)</label><input type="text" id="af6_anchor_name" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंधी से रिश्ता</label><input type="text" id="af6_anchor_relation_label" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंधी भाग सं०</label><input type="text" id="af6_anchor_part_no" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंधी क्रम सं०</label><input type="number" id="af6_anchor_serial_no" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंधी मकान सं०</label><input type="text" id="af6_anchor_house_no" class="custom-input" style="width:100%;"></div>
+                        <div><label style="font-weight:700;display:block;">संबंधी EPIC सं०</label><input type="text" id="af6_anchor_epic_no" class="custom-input" style="width:100%;"></div>
+                    </div>
+                    <div style="margin-top: 12px; display: flex; gap: 10px;">
+                        <button type="button" onclick="window.saveAdminForm6Edits()" class="btn-primary" style="background: #16A34A; border: none; padding: 8px 18px;">
+                            💾 बदलाव सहेजें व पूर्वावलोकन देखें
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <button type="button" class="btn-outline" onclick="window.closeAdminForm6Modal()">बंद करें</button>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" onclick="window.printCurrentAdminForm6()" class="btn-primary" style="background: linear-gradient(135deg, #1E3A8A, #1D4ED8); border: none; padding: 10px 20px; font-weight: 800;">
+                        🖨️ 4-पेज A4 प्रिंट (फॉर्म 6 [3 पेज] + आधार पेज 4)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Dedicated Professional A4 Print Container (Rendered on-the-fly, visible only when printing) -->
     <div id="printSection" class="print-only-container" style="display: none;"></div>
 
-    <script src="/js/app.js?v=7.2&t=20261127"></script>
+    <script src="/js/family_tree.js?v=1.3&t=20261128" defer></script>
+    <script src="/js/form6_shared.js?v=2.4&t=20261130_lamination" defer></script>
+    <script src="/js/app.js?v=8.4&t=20261130_noglare" defer></script>
 </body>
 
 </html>

@@ -7174,20 +7174,43 @@ tr.row-selected {
     flex: 0 0 auto;
 }
 
-.db-family-modal-close {
+.db-family-modal-close,
+.db-family-modal-max-btn {
     background: rgba(255, 255, 255, 0.18);
     color: #fff;
     border: none;
     border-radius: 999px;
     width: 34px;
     height: 34px;
-    font-size: 1.25rem;
+    font-size: 1.15rem;
     font-weight: 700;
     cursor: pointer;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    transition: background 0.15s ease;
+}
+
+.db-family-modal-close:hover,
+.db-family-modal-max-btn:hover {
+    background: rgba(255, 255, 255, 0.3);
+}
+
+#dbFamilyVotesModal.is-maximized {
+    padding: 0 !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+}
+
+#dbFamilyVotesModal.is-maximized .db-family-modal-card {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
 }
 
 .db-family-modal-body {
@@ -7223,6 +7246,10 @@ tr.row-selected {
 }
 
 @media (max-width: 768px) {
+    .db-family-modal-max-btn {
+        display: none !important;
+    }
+
     /* Mobile Full-Page Family Screen (overrides bottom-sheet modal styles) */
     #dbFamilyVotesModal.db-family-modal-backdrop {
         padding: 0 !important;
@@ -7293,6 +7320,7 @@ tr.row-selected {
 }
 
 .db-family-toggle {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 7px;
@@ -7302,9 +7330,11 @@ tr.row-selected {
     border: 1px solid #CBD5E1;
     border-radius: 999px;
     padding: 4px 10px 4px 6px;
+    min-height: 30px;
     font-size: 0.74rem;
     font-weight: 700;
     color: #334155;
+    flex-shrink: 0;
     transition: all 0.2s ease;
 }
 

@@ -8,6 +8,7 @@ import os
 import sys
 import uuid
 import shutil
+import base64
 import asyncio
 import threading
 import re
@@ -26,8 +27,8 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks, Query, Request, Depends
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi import FastAPI, UploadFile, File, Form, Body, HTTPException, BackgroundTasks, Query, Request, Depends
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -48,15 +49,17 @@ from .modules.db_manager import DatabaseManager
 from .modules.error_corrector import DualPassErrorCorrector, LocalScanQualityAI
 from .modules.tunnel_service import TunnelService
 from .modules.property_survey_sync import PropertySurveySync
-from .modules.license_guard import LicenseGuard
+from .modules.license_guard import LicenseGuard, LICENSE_FEATURES, ALL_FEATURE_KEYS
 from .modules.panchayat_service import PanchayatService
 from .modules.font_studio_service import FontStudioService, OUTPUT_FONT_PATH, BASE_FONT_PATH, GLYPHS_DIR, PHRASES_DIR
 from .modules.public_search_manager import PublicSearchManager
+from .modules.form6_service import Form6Service
 
-# Initialize local SQLite master database and authentication system
+# Initialize local SQLite master database, authentication system, and Form 6 store
 DatabaseManager._ensure_registry()
 VoterDatabase.init_db()
 AuthManager.init_auth_tables()
+Form6Service.init_db()
 
 
 def get_current_user_optional(request: Request) -> Optional[Dict[str, Any]]:
@@ -104,6 +107,38 @@ def is_local_ip(ip: str) -> bool:
         if len(parts) >= 2 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
             return True
     return False
+
+
+def is_host_machine_request(request: Request) -> bool:
+    """
+    Returns True ONLY when the request directly originates on the host server machine
+    (loopback IP and local Host header without Ngrok/Cloudflare/reverse-proxy forwarding).
+    Any other device connecting via Wi-Fi LAN or Ngrok returns False.
+    """
+    if is_public_request(request):
+        return False
+    proxy_headers = (
+        "cf-connecting-ip",
+        "cf-ray",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-original-host",
+        "x-real-ip",
+        "forwarded",
+    )
+    if any(request.headers.get(h) for h in proxy_headers):
+        return False
+    client_host = (request.client.host if request.client else "").strip().lower()
+    is_loopback = client_host in ("127.0.0.1", "localhost", "::1", "testclient", "::ffff:127.0.0.1") or client_host.startswith("127.")
+    if not is_loopback:
+        return False
+    host_hdr = (request.headers.get("host") or "").strip().lower()
+    if host_hdr:
+        host_only = host_hdr.split(":")[0].strip("[]")
+        if host_only not in ("127.0.0.1", "localhost", "::1", "testserver"):
+            return False
+    return True
 
 
 def is_public_request(request: Request) -> bool:
@@ -303,6 +338,17 @@ def is_operator_request(request: Request) -> bool:
     return not is_admin_or_superadmin_request(request)
 
 
+def is_caste_redacted_request(request: Request) -> bool:
+    """
+    Returns True if caste/religion/community details MUST be hidden from this response:
+    - Either the caller is a non-admin / operator, OR
+    - The active license key disables the 'caste_religion' feature (applies to Admin too!).
+    """
+    if not LicenseGuard.is_feature_enabled("caste_religion"):
+        return True
+    return not is_admin_or_superadmin_request(request)
+
+
 def redact_caste_from_record(rec_dict: Dict[str, Any]) -> Dict[str, Any]:
     """Redacts caste, community, and surname identification fields completely for operator users."""
     if not isinstance(rec_dict, dict):
@@ -370,6 +416,19 @@ def on_app_startup():
     except Exception as e:
         print(f"[STARTUP] Error initializing tunnel watchdog: {e}")
 
+    def _prewarm_caches():
+        try:
+            LicenseGuard.get_license_status()
+        except Exception:
+            pass
+        try:
+            VoterDatabase._ensure_ready(db_id=None, purpose="read")
+            VoterDatabase._ensure_ready(db_id="default", purpose="read")
+        except Exception as e:
+            print(f"[STARTUP] DB index warmup note: {e}")
+
+    threading.Thread(target=_prewarm_caches, daemon=True).start()
+
 
 @app.on_event("shutdown")
 def on_app_shutdown():
@@ -427,6 +486,110 @@ async def no_cache_headers_middleware(request: Request, call_next):
 # SOFTWARE LICENSE & SECURITY KEY ENFORCEMENT MIDDLEWARE
 # =============================================================================
 
+_RESCAN_EPIC_PATTERN = re.compile(r"^/api/database/voter/\d+/rescan-epic/?$")
+
+
+def _blocked_license_feature_for_request(path: str, method: str) -> Optional[str]:
+    """
+    Maps a request path + HTTP method to its LicenseGuard feature key when that feature is disabled.
+    Returns None if allowed under current license capabilities.
+    Enforced strictly across Admin, Super-Admin, Operator, and User roles.
+    """
+    clean_path = (path or "").rstrip("/") or "/"
+    upper_method = (method or "GET").upper()
+
+    # 1. pdf_scan (PDF Converter, Upload, OCR Jobs, Bulk Folder Scan, Context Crop)
+    if (
+        clean_path.startswith("/api/upload")
+        or clean_path.startswith("/api/process/")
+        or clean_path.startswith("/api/status/")
+        or clean_path.startswith("/api/preview/")
+        or clean_path.startswith("/api/add-record/")
+        or clean_path.startswith("/api/update-record/")
+        or clean_path.startswith("/api/toggle-deleted/")
+        or clean_path.startswith("/api/delete-record/")
+        or clean_path.startswith("/api/delete-filtered-records/")
+        or clean_path.startswith("/api/download/")
+        or clean_path == "/api/generate-sample"
+        or clean_path.startswith("/api/database/save-job/")
+        or clean_path.startswith("/api/jobs/")
+        or clean_path.startswith("/api/bulk/")
+        or clean_path == "/api/voter-context-crop"
+    ):
+        if not LicenseGuard.is_feature_enabled("pdf_scan"):
+            return "pdf_scan"
+
+    # 2. handwritten_font (Font Studio UI & APIs + Custom Font File)
+    if clean_path == "/admin/font-studio" or clean_path.startswith("/api/font-studio/"):
+        if not LicenseGuard.is_feature_enabled("handwritten_font"):
+            return "handwritten_font"
+
+    # 3. spot_check (Deep OCR Spot-Check, Rescan Correct Part, Single Voter EPIC Rescan)
+    if (
+        clean_path.startswith("/api/spot-check")
+        or clean_path == "/api/database/spot-check"
+        or clean_path == "/api/database/rescan-correct-part"
+        or _RESCAN_EPIC_PATTERN.match(clean_path)
+    ):
+        if not LicenseGuard.is_feature_enabled("spot_check"):
+            return "spot_check"
+
+    # 4. demographics (Interactive Caste & Community Demographics Pages & API)
+    if clean_path in ("/caste-analytics", "/caste-analytics.html", "/analytics", "/api/database/caste-analytics"):
+        if not LicenseGuard.is_feature_enabled("demographics"):
+            return "demographics"
+
+    # 5. recompute_caste (Auto-Recompute Caste / Reindex Community)
+    if clean_path in ("/api/database/recompute-castes", "/api/database/reindex-community"):
+        if not LicenseGuard.is_feature_enabled("recompute_caste"):
+            return "recompute_caste"
+
+    # 6. privacy_control (Online Search Privacy & Restrictions)
+    if clean_path == "/api/admin/privacy-settings":
+        if not LicenseGuard.is_feature_enabled("privacy_control"):
+            return "privacy_control"
+
+    # 7. bulk_update_part (Bulk Update Assembly & Part No)
+    if clean_path == "/api/database/bulk-update-part":
+        if not LicenseGuard.is_feature_enabled("bulk_update_part"):
+            return "bulk_update_part"
+
+    # 8. voter_edit_delete (Add, Edit, Delete, Batch Delete, Filter Delete, Clear DB)
+    if (
+        clean_path == "/api/database/add"
+        or (clean_path == "/api/database/voter" and upper_method == "POST")
+        or clean_path.startswith("/api/database/update/")
+        or clean_path.startswith("/api/database/delete/")
+        or clean_path in ("/api/database/delete-batch", "/api/database/delete-by-filter", "/api/database/clear")
+    ):
+        if not LicenseGuard.is_feature_enabled("voter_edit_delete"):
+            return "voter_edit_delete"
+
+    # 9. operator_edits_review (Pending Operator Edits Queue & Counts)
+    if clean_path == "/api/admin/pending-edits" or clean_path.startswith("/api/admin/pending-edits/"):
+        if not LicenseGuard.is_feature_enabled("operator_edits_review"):
+            return "operator_edits_review"
+
+    # 10. street_survey (Nagar Panchayat Street & House Survey Audit)
+    if (
+        clean_path.startswith("/api/survey-audit/")
+        or clean_path in ("/api/voters/by-house", "/api/voters/distinct-parts")
+    ):
+        if not LicenseGuard.is_feature_enabled("street_survey"):
+            return "street_survey"
+
+    # 11. panchayat_comparison (Panchayat / Nikay Comparison Portal & APIs)
+    if (
+        clean_path == "/api/panchayat"
+        or clean_path.startswith("/api/panchayat/")
+        or clean_path in ("/panchayat", "/panchayat-search", "/panchayat-portal")
+    ):
+        if not LicenseGuard.is_feature_enabled("panchayat_comparison"):
+            return "panchayat_comparison"
+
+    return None
+
+
 @app.middleware("http")
 async def license_enforcement_middleware(request: Request, call_next):
     path = request.url.path
@@ -450,19 +613,62 @@ async def license_enforcement_middleware(request: Request, call_next):
     # Check license activation status
     lic_status = LicenseGuard.get_license_status()
     if not lic_status.get("is_activated"):
-        # For API requests: return 403 Forbidden with details
+        # Remote devices (Wi-Fi LAN / Ngrok) must NEVER be prompted for an activation key
+        is_host = is_host_machine_request(request)
+        if path.startswith("/api/"):
+            detail_msg = (
+                "सॉफ्टवेयर सक्रिय नहीं है। कृपया पहले लाइसेंस की दर्ज करें। (License Activation Required)"
+                if is_host
+                else "मुख्य सर्वर कंप्यूटर पर सॉफ्टवेयर अभी सक्रिय नहीं है। कृपया मुख्य कंप्यूटर से सक्रिय करें।"
+            )
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": detail_msg,
+                    "hwid": lic_status.get("hwid") if is_host else "",
+                    "status": lic_status.get("status"),
+                    "message": lic_status.get("message") if is_host else detail_msg,
+                    "host_only_activation": True,
+                }
+            )
+        if is_host:
+            return RedirectResponse(url="/activate", status_code=303)
+        return HTMLResponse(
+            status_code=403,
+            content=(
+                "<!DOCTYPE html><html lang='hi'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>सेवा प्रतीक्षारत</title><style>body{font-family:sans-serif;background:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;}"
+                ".card{max-width:460px;background:#fff;border:1px solid #cbd5e1;border-radius:14px;padding:26px;text-align:center;box-shadow:0 10px 25px rgba(15,23,42,.08);}"
+                "h2{margin:0 0 10px;color:#1e3a8a;} p{color:#475569;line-height:1.55;}</style></head>"
+                "<body><div class='card'><h2>⏳ मुख्य सर्वर सक्रियण शेष</h2>"
+                "<p>अन्य डिवाइस से एक्टिवेशन कुंजी (KEY) नहीं माँगी जाती है। कृपया मुख्य सर्वर कंप्यूटर पर सॉफ्टवेयर सक्रिय होने की प्रतीक्षा करें।</p>"
+                "</div></body></html>"
+            )
+        )
+
+    # Enforce per-edition / per-feature license restrictions for ALL users & admins
+    blocked_feature = _blocked_license_feature_for_request(path, request.method)
+    if blocked_feature:
+        feat_meta = LICENSE_FEATURES.get(blocked_feature, {})
+        feat_label = feat_meta.get("label", blocked_feature)
         if path.startswith("/api/"):
             return JSONResponse(
                 status_code=403,
                 content={
-                    "detail": "सॉफ्टवेयर सक्रिय नहीं है। कृपया पहले लाइसेंस की दर्ज करें। (License Activation Required)",
-                    "hwid": lic_status.get("hwid"),
-                    "status": lic_status.get("status"),
-                    "message": lic_status.get("message")
+                    "detail": f"आपके वर्तमान लाइसेंस संस्करण में '{feat_label}' सुविधा प्रतिबंधित है।",
+                    "feature_key": blocked_feature,
+                    "edition": lic_status.get("edition", "restricted"),
+                    "code": "LICENSE_FEATURE_DISABLED",
                 }
             )
-        # For browser navigation: redirect to /activate
-        return RedirectResponse(url="/activate", status_code=303)
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": f"लाइसेंस प्रतिबंध: '{feat_label}' इस लाइसेंस की में उपलब्ध नहीं है।",
+                "feature_key": blocked_feature,
+                "edition": lic_status.get("edition", "restricted"),
+            }
+        )
 
     return await call_next(request)
 
@@ -481,36 +687,128 @@ class SetupAdminRequest(BaseModel):
 
 
 @app.get("/api/license/status")
-def api_license_status():
-    """Returns current machine HWID, activation status, and whether admin setup is needed."""
-    st = LicenseGuard.get_license_status()
+def api_license_status(request: Request):
+    """Returns license status/edition flags. Host setup details (HWID, Ngrok/Admin setup) are only exposed to the host machine."""
+    from .modules.tunnel_service import TunnelService
+    is_host = is_host_machine_request(request)
+    st = dict(LicenseGuard.get_license_status())
+    if not is_host:
+        return {
+            "is_activated": bool(st.get("is_activated")),
+            "status": st.get("status"),
+            "edition": st.get("edition", "full"),
+            "disabled_features": st.get("disabled_features", []),
+            "enabled_features": st.get("enabled_features", []),
+            "feature_catalog": st.get("feature_catalog", {}),
+            "is_remote_client": True,
+            "needs_ngrok_setup": False,
+            "needs_admin_setup": False,
+        }
     has_local = AuthManager.has_local_admin()
+    t_cfg = TunnelService.get_config()
+    has_ngrok = bool((t_cfg.get("ngrok_authtoken") or "").strip())
+    st["is_remote_client"] = False
     st["has_local_admin"] = has_local
+    st["has_ngrok_config"] = has_ngrok
+    st["ngrok_domain"] = t_cfg.get("ngrok_domain", "")
+    st["needs_ngrok_setup"] = bool(st.get("is_activated") and not has_ngrok and not has_local)
     st["needs_admin_setup"] = bool(st.get("is_activated") and not has_local)
     return st
 
 
+def _require_host_machine_for_license(request: Request):
+    if not is_host_machine_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="लाइसेंस कुंजी सक्रियण व सर्वर सेटअप केवल मुख्य कंप्यूटर से ही किया जा सकता है; अन्य डिवाइस (Wi-Fi / Ngrok) से नहीं।"
+        )
+
+
+@app.post("/api/license/start-trial")
+def api_license_start_trial(request: Request):
+    """Activates the 48-hour hardware-bound free trial (once per machine, host PC only)."""
+    _require_host_machine_for_license(request)
+    from .modules.tunnel_service import TunnelService
+    ok, msg, st = LicenseGuard.start_48h_trial()
+    if not ok:
+        raise HTTPException(status_code=403, detail=msg)
+    has_local = AuthManager.has_local_admin()
+    t_cfg = TunnelService.get_config()
+    has_ngrok = bool((t_cfg.get("ngrok_authtoken") or "").strip())
+    return {
+        "status": "success",
+        "message": msg,
+        "is_trial": True,
+        "trial_hours_remaining": st.get("trial_hours_remaining", 48.0),
+        "needs_ngrok_setup": not has_ngrok,
+        "needs_admin_setup": not has_local,
+        "edition": st.get("edition", "full"),
+    }
+
+
 @app.post("/api/license/activate")
-def api_license_activate(req: LicenseActivationRequest):
-    """Activates software license on this machine using the provided key."""
+def api_license_activate(req: LicenseActivationRequest, request: Request):
+    """Activates software license on this host machine using the provided key."""
+    _require_host_machine_for_license(request)
+    from .modules.tunnel_service import TunnelService
     ok, msg = LicenseGuard.activate_license(req.key)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
     has_local = AuthManager.has_local_admin()
+    t_cfg = TunnelService.get_config()
+    has_ngrok = bool((t_cfg.get("ngrok_authtoken") or "").strip())
+    st = LicenseGuard.get_license_status(force_refresh=True)
     return {
         "status": "success",
         "message": msg,
-        "needs_admin_setup": not has_local
+        "needs_ngrok_setup": not has_ngrok,
+        "needs_admin_setup": not has_local,
+        "edition": st.get("edition", "full"),
+        "disabled_features": st.get("disabled_features", []),
+    }
+
+
+class SetupNgrokRequest(BaseModel):
+    ngrok_authtoken: str
+    ngrok_domain: Optional[str] = ""
+
+
+@app.post("/api/license/setup-ngrok")
+def api_license_setup_ngrok(req: SetupNgrokRequest, request: Request):
+    """Saves Ngrok Authtoken and Free Static Domain right after Key/Trial activation (host PC only)."""
+    _require_host_machine_for_license(request)
+    from .modules.tunnel_service import TunnelService
+    if not LicenseGuard.is_activated():
+        raise HTTPException(status_code=403, detail="सॉफ्टवेयर सक्रिय नहीं है। पहले लाइसेंस कुंजी या 48 घंटे ट्रायल प्रारंभ करें।")
+    token = (req.ngrok_authtoken or "").strip()
+    domain = (req.ngrok_domain or "").strip().replace("https://", "").replace("http://", "").rstrip("/")
+    if not token:
+        raise HTTPException(status_code=400, detail="कृपया Ngrok Authtoken दर्ज करें।")
+    cfg = TunnelService.save_config(provider="ngrok", ngrok_authtoken=token, ngrok_domain=domain)
+    # Configure ngrok authtoken CLI and trigger tunnel asynchronously so setup doesn't block UI
+    def _bg_start_ngrok():
+        try:
+            TunnelService.refresh_tunnel()
+        except Exception:
+            pass
+    import threading
+    threading.Thread(target=_bg_start_ngrok, daemon=True).start()
+    return {
+        "status": "success",
+        "message": "Ngrok Authtoken व स्टैटिक डोमेन सफलतापूर्वक सेव हो गए!",
+        "ngrok_domain": cfg.get("ngrok_domain", ""),
+        "needs_admin_setup": not AuthManager.has_local_admin(),
     }
 
 
 @app.post("/api/license/setup-admin")
 def api_license_setup_admin(req: SetupAdminRequest, request: Request):
     """
-    Sets up the local admin account after software activation.
+    Sets up the local admin account after software activation (host PC only).
     Guarantees that username != 'harshsamrat'.
     Logs in the new admin immediately and returns session.
     """
+    _require_host_machine_for_license(request)
     if not LicenseGuard.is_activated():
         raise HTTPException(status_code=403, detail="सॉफ्टवेयर सक्रिय (Activated) नहीं है। पहले वैध सिक्योरिटी KEY दर्ज करें।")
 
@@ -837,8 +1135,23 @@ def api_font_studio_phrase_image(phrase_id: str):
 
 
 @app.get("/activate")
-def serve_activate_page():
-    """Serves the license activation HTML UI."""
+def serve_activate_page(request: Request):
+    """Serves the license activation HTML UI ONLY on the host machine; remote devices (Wi-Fi/Ngrok) are never asked for keys."""
+    if not is_host_machine_request(request):
+        if LicenseGuard.is_activated():
+            return RedirectResponse(url="/search", status_code=303)
+        return HTMLResponse(
+            status_code=403,
+            content=(
+                "<!DOCTYPE html><html lang='hi'><head><meta charset='UTF-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>एक्टिवेशन केवल मुख्य कंप्यूटर पर</title><style>body{font-family:sans-serif;background:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;}"
+                ".card{max-width:460px;background:#fff;border:1px solid #cbd5e1;border-radius:14px;padding:26px;text-align:center;box-shadow:0 10px 25px rgba(15,23,42,.08);}"
+                "h2{margin:0 0 10px;color:#1e3a8a;} p{color:#475569;line-height:1.55;}</style></head>"
+                "<body><div class='card'><h2>🔒 केवल मुख्य कंप्यूटर पर सक्रियण</h2>"
+                "<p>किसी अन्य डिवाइस (Wi-Fi या Ngrok) से एक्टिवेशन KEY दर्ज नहीं करनी होती है। कृपया मुख्य सर्वर कंप्यूटर पर सॉफ्टवेयर सक्रिय होने के बाद पुनः खोलें।</p>"
+                "</div></body></html>"
+            )
+        )
     activate_file = FRONTEND_DIR / "activate.html"
     if activate_file.exists():
         return FileResponse(str(activate_file))
@@ -2497,7 +2810,7 @@ def get_database_stats(request: Request, db_id: Optional[str] = Query(None)):
             target_db_id = pst_status.get("db_id")
 
     stats = VoterDatabase.get_stats(db_id=target_db_id)
-    if not is_admin_or_superadmin_request(request):
+    if is_caste_redacted_request(request):
         stats.pop("muslim_voters", None)
         stats.pop("muslim_percentage", None)
         stats.pop("hindu_voters", None)
@@ -2511,8 +2824,13 @@ def get_database_stats(request: Request, db_id: Optional[str] = Query(None)):
 def get_caste_analytics(request: Request):
     """
     Returns aggregated community & caste distribution data for interactive charts.
-    Strictly blocked for non-admin users (धर्म व समुदाय विवरण केवल एडमिन और सुपर एडमिन को ही दिखे).
+    Strictly blocked for non-admin users or when demographics/caste_religion is disabled by license.
     """
+    if not LicenseGuard.is_feature_enabled("demographics") or not LicenseGuard.is_feature_enabled("caste_religion"):
+        raise HTTPException(
+            status_code=403,
+            detail="आपके वर्तमान लाइसेंस संस्करण में जाति एवं जनसांख्यिकी विश्लेषण (Interactive Demographics) सुविधा प्रतिबंधित है।"
+        )
     if not is_admin_or_superadmin_request(request):
         raise HTTPException(
             status_code=403,
@@ -2567,9 +2885,10 @@ def search_database(
     source = source if isinstance(source, str) else None
     db_id = db_id if isinstance(db_id, str) and db_id.strip() else None
 
-    # Operator / Non-Admin cannot filter by caste or religion
+    # Operator / Non-Admin OR License without caste_religion cannot filter or see caste/religion
     is_op = is_operator_request(request)
-    if is_op:
+    redact_caste = is_caste_redacted_request(request)
+    if redact_caste:
         caste_key = None
         muslim = None
 
@@ -2659,8 +2978,32 @@ def search_database(
         except Exception as e:
             print(f"Pending edits overlay warning: {e}")
 
+    if redact_caste and search_res.get("records"):
         for r in search_res["records"]:
             redact_caste_from_record(r)
+
+    if not is_admin and page == 1 and any([q, name, relation_name, epic_no]):
+        try:
+            curr_u = get_current_user_optional(request)
+            uname = (curr_u.get("username") or curr_u.get("role")) if curr_u else "searcher"
+            q_parts = []
+            if q and q.strip(): q_parts.append(f"खोज: {q.strip()}")
+            if name and name.strip(): q_parts.append(f"नाम: {name.strip()}")
+            if relation_name and relation_name.strip(): q_parts.append(f"पिता/पति: {relation_name.strip()}")
+            if epic_no and epic_no.strip(): q_parts.append(f"EPIC: {epic_no.strip().upper()}")
+            if part_no and part_no.strip() and part_no != "all": q_parts.append(f"भाग: {part_no.strip()}")
+            if house_no and house_no.strip(): q_parts.append(f"मकान: {house_no.strip()}")
+            if db_id: q_parts.append(f"DB: {db_id}")
+            tot_m = int(search_res.get("total_filtered", 0) or 0)
+            top_id = (search_res.get("records") or [{}])[0].get("id") if tot_m > 0 else None
+            log_admin_action(
+                "search_voter" if tot_m > 0 else "search_not_found",
+                target_id=top_id,
+                details=f"{' | '.join(q_parts)} • मिले: {tot_m}",
+                username=uname,
+            )
+        except Exception:
+            pass
 
     return search_res
 
@@ -2671,7 +3014,7 @@ def get_voter_slip(record_id: int, request: Request, source: Optional[str] = Que
     Returns official voter information slip (मतदाता सूचना पर्ची) data
     for single-click viewing, WhatsApp sharing, or printing.
     Protects restricted voters from public viewing.
-    Redacts caste info if requested by an operator.
+    Redacts caste info if requested by an operator or disabled by license.
     """
     token = request.headers.get("x-admin-token") or request.query_params.get("admin_token")
     is_admin = bool(token and token == ADMIN_TOKEN)
@@ -2699,7 +3042,7 @@ def get_voter_slip(record_id: int, request: Request, source: Optional[str] = Que
         raise HTTPException(status_code=403, detail="यह रिकॉर्ड अनुमत विधान सभा से संबंधित नहीं है।")
 
     user = get_current_user_optional(request)
-    if is_operator_request(request) or is_public or (user and user.get("role") == "public"):
+    if is_caste_redacted_request(request) or is_public or (user and user.get("role") == "public"):
         redact_caste_from_record(voter)
 
     return {
@@ -2965,6 +3308,97 @@ def api_admin_public_search_save_master(payload: SaveMasterPublicSearchRequest, 
         return {"success": True, "status": "success", "master": updated}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -3004,6 +3438,97 @@ def api_public_search_register(payload: RegisterSearcherPayload, request: Reques
             searcher_mobile=payload.searcher_mobile,
             ip=client_ip,
             user_agent=user_agent
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -3079,6 +3604,97 @@ def api_admin_public_search_update_device_limit(payload: DeviceLimitUpdatePayloa
         return res
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -3097,6 +3713,97 @@ def api_public_search_request_quota(payload: RequestQuotaPayload, request: Reque
             requester_name=payload.requester_name,
             ip=client_ip,
             user_agent=user_agent
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -3138,6 +3845,97 @@ def api_admin_public_search_create(payload: CreatePublicSearchTokenRequest, requ
         return {"status": "success", "token": token_entry}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"पब्लिक QR टोकन बनाने में समस्या: {str(e)}")
 
@@ -3176,6 +3974,97 @@ def api_admin_public_search_update(token: str, payload: UpdatePublicSearchTokenR
         return {"status": "success", "token": updated}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -3185,6 +4074,97 @@ def api_admin_public_search_delete(token: str):
     """Permanently revokes and removes a secondary public search token."""
     try:
         ok = PublicSearchManager.delete_token(token)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     if not ok:
@@ -3413,6 +4393,7 @@ def api_public_search_query(
 
 @app.get("/api/public-search/family")
 def api_public_search_family(
+    request: Request,
     token: str = Query(..., description="Public Search Token"),
     device_id: str = Query(..., description="Persistent Mobile Device UUID"),
     voter_id: int = Query(..., description="Anchor Voter ID from user's search results")
@@ -3450,6 +4431,30 @@ def api_public_search_family(
     anchor_asm = (res.get("anchor_voter") or {}).get("assembly") or ""
     if target_assembly and anchor_asm and anchor_asm != target_assembly:
         raise HTTPException(status_code=403, detail="यह रिकॉर्ड अनुमत विधान सभा से संबंधित नहीं है।")
+
+    # Audit log every searcher's family lookup in public_search_logs
+    try:
+        client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
+        if "," in client_ip:
+            client_ip = client_ip.split(",")[0].strip()
+        PublicSearchManager.log_campaign_family_view(
+            token=token,
+            device_id=device_id,
+            short_code=auth_info.get("short_code", ""),
+            searcher_name=auth_info.get("searcher_name", ""),
+            searcher_mobile=auth_info.get("searcher_mobile", ""),
+            db_id=target_db_id,
+            db_name=auth_info.get("db_name", ""),
+            assembly=target_assembly or anchor_asm,
+            anchor_voter=res.get("anchor_voter"),
+            same_part_count=int(res.get("same_part_count", 0) or 0),
+            cross_part_count=int(res.get("cross_part_count", 0) or 0),
+            family_members=(res.get("same_part_members") or []) + (res.get("cross_part_members") or []),
+            ip=client_ip,
+            device_label=auth_info.get("device_label", ""),
+        )
+    except Exception as audit_err:
+        print(f"[WARN] Campaign family view audit log error: {audit_err}")
 
     res["mode"] = "public_campaign"
     res["can_chain_family"] = False
@@ -3497,6 +4502,95 @@ def api_public_search_family_feedback(payload: PublicFamilyFeedbackPayload):
         raise HTTPException(status_code=400, detail=str(ve))
 
 
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
 
 
 @app.get("/api/database/export", dependencies=[Depends(verify_user_access)])
@@ -3516,18 +4610,18 @@ def export_database_search(
     caste_key: Optional[str] = Query(None)
 ):
     """Exports searched database records to a formatted Excel file (.xlsx)."""
-    is_admin_or_super = is_admin_or_superadmin_request(request)
+    hide_caste = is_caste_redacted_request(request)
     where_params = {
         "q": q, "name": name, "relation_name": relation_name,
         "epic_no": epic_no, "part_no": part_no, "assembly": assembly,
         "gender": gender, "house_no": house_no,
         "min_age": min_age, "max_age": max_age,
-        "muslim": muslim if is_admin_or_super else None,
-        "caste_key": caste_key if is_admin_or_super else None
+        "muslim": None if hide_caste else muslim,
+        "caste_key": None if hide_caste else caste_key
     }
     export_filename = f"Voters_DB_Search_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
     export_path = str(OUTPUT_DIR / export_filename)
-    VoterDatabase.export_to_excel(where_params, export_path, redact_caste=not is_admin_or_super)
+    VoterDatabase.export_to_excel(where_params, export_path, redact_caste=hide_caste)
     
     return FileResponse(
         export_path,
@@ -3914,13 +5008,14 @@ def get_survey_house_mappings(
 
 @app.get("/api/database/voter/{record_id}", dependencies=[Depends(verify_user_access)])
 def get_database_voter(record_id: int, request: Request):
-    """Retrieves full details of a voter record by ID for viewing/editing. Redacts caste for operators/public users."""
-    is_public = is_public_request(request)
+    """Retrieves full details of a voter record by ID for viewing/editing. Redacts caste for operators/public users or restricted licenses."""
+    is_admin = is_admin_or_superadmin_request(request)
+    user = get_current_user_optional(request)
+    is_public = is_public_request(request) and not is_admin and not (user and user.get("role") != "public")
     voter = VoterDatabase.get_voter_by_id(record_id, is_public=is_public)
     if not voter:
         raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड नहीं मिला।")
-    user = get_current_user_optional(request)
-    if is_operator_request(request) or is_public or (user and user.get("role") == "public"):
+    if is_caste_redacted_request(request) or is_public or (user and user.get("role") == "public"):
         redact_caste_from_record(voter)
     return {"status": "success", "data": voter}
 
@@ -3947,8 +5042,9 @@ def api_get_voter_family_authenticated(
             detail="अभियान QR टोकन से सीधे डेटाबेस परिवार खोज प्रतिबंधित है; कृपया अभियान खोज परिणाम से ही परिवार देखें।"
         )
 
-    is_pub = is_public_request(request)
-    redact_caste = bool(is_operator_request(request) or is_pub)
+    is_admin_caller = is_admin_or_superadmin_request(request)
+    is_pub = False  # Authenticated non-public caller (public QR tokens are rejected above)
+    redact_caste = bool(is_caste_redacted_request(request))
 
     res = LocalFamilyAI.find_voter_family(
         voter_id=voter_id,
@@ -3958,9 +5054,35 @@ def api_get_voter_family_authenticated(
         max_same_part=45,
         max_cross_part=30,
         include_cross_part=include_cross_part,
+        include_tree=is_admin_caller,
     )
     if not res:
         raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड नहीं मिला।")
+
+    if redact_caste:
+        for ak in ("anchor", "anchor_voter"):
+            if isinstance(res.get(ak), dict):
+                redact_caste_from_record(res[ak])
+        for grp_key in ("same_part_members", "cross_part_members", "members", "family_members"):
+            if isinstance(res.get(grp_key), list):
+                for item in res[grp_key]:
+                    redact_caste_from_record(item)
+
+    if not is_admin_caller:
+        try:
+            anch = res.get("anchor_voter") or {}
+            log_admin_action(
+                "family_view",
+                target_id=voter_id,
+                details=(
+                    f"खोजी द्वारा परिवार देखा: {anch.get('name', '')} "
+                    f"(भाग {anch.get('part_no', '-')}, क्र० {anch.get('serial_no', '-')}, "
+                    f"मकान {anch.get('house_no', '-')}) • {res.get('same_part_count', 0)}+{res.get('cross_part_count', 0)} सदस्य • DB: {db_id or 'default'}"
+                ),
+                username=auth_user.get("username") or auth_user.get("role") or "searcher",
+            )
+        except Exception:
+            pass
 
     res["status"] = "success"
     res["mode"] = "authenticated"
@@ -4000,6 +5122,271 @@ def api_database_voter_family_feedback(
             scope=payload.scope,
             reason=payload.reason,
             reporter_mode=auth_user.get("role", "user"),
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+class AuthFamilyAddPayload(BaseModel):
+    target_voter_id: int
+    db_id: Optional[str] = None
+    relation_hint: str = ""
+
+
+@app.get("/api/database/voter/{voter_id}/family/candidates")
+def api_database_voter_family_candidates(
+    voter_id: int,
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    db_id: Optional[str] = Query(None),
+    limit: int = Query(15, ge=1, le=30),
+    auth_user: dict = Depends(verify_user_access),
+):
+    """Searches safe eligible voters in the same assembly/community to add a missed member to a family."""
+    from .modules.family_ai import LocalFamilyAI
+
+    if not auth_user or auth_user.get("role") == "public":
+        raise HTTPException(
+            status_code=403,
+            detail="परिवार के छूटे सदस्य जोड़ने हेतु कृपया लॉगिन करें।"
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=db_id,
+        is_public=False,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/database/voter/{voter_id}/family/add")
+def api_database_voter_family_add(
+    voter_id: int,
+    payload: AuthFamilyAddPayload,
+    auth_user: dict = Depends(verify_user_access),
+):
+    """Safely adds a missed family member and trains Local AI on house, spelling, and surname patterns."""
+    from .modules.family_ai import LocalFamilyAI
+
+    if not auth_user or auth_user.get("role") == "public":
+        raise HTTPException(
+            status_code=403,
+            detail="परिवार में नया सदस्य जोड़ने हेतु कृपया लॉगिन करें।"
+        )
+
+    try:
+        res = LocalFamilyAI.add_family_member(
+            anchor_voter_id=voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=payload.db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode=auth_user.get("role", "user"),
+            added_by=auth_user.get("username") or auth_user.get("role") or "user",
+        )
+        try:
+            log_admin_action(
+                "family_add_member",
+                target_id=voter_id,
+                details=(
+                    f"परिवार में सदस्य जोड़ा: ID {payload.target_voter_id} ({res.get('target_name', '')}) • "
+                    f"संबंध: {payload.relation_hint or 'स्वतः'} • {res.get('ai_insight', '')}"
+                ),
+                username=auth_user.get("username") or auth_user.get("role") or "user",
+            )
+        except Exception:
+            pass
+        return res
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+
+
+class PublicFamilyAddPayload(BaseModel):
+    token: str
+    device_id: str
+    anchor_voter_id: int
+    target_voter_id: int
+    relation_hint: str = ""
+
+
+@app.get("/api/public-search/family/candidates")
+def api_public_search_family_candidates(
+    token: str = Query(...),
+    device_id: str = Query(...),
+    voter_id: int = Query(...),
+    name: str = Query(""),
+    relation_name: str = Query(""),
+    relation_hint: str = Query(""),
+    q: str = Query(""),
+    limit: int = Query(15, ge=1, le=30),
+):
+    """Allows campaign QR searchers to find eligible family candidates within their permitted assembly/db safely."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=token,
+        device_id=device_id,
+        voter_id=voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    res = LocalFamilyAI.search_family_candidates(
+        anchor_voter_id=voter_id,
+        name_query=name or q,
+        relation_query=relation_name,
+        relation_hint=relation_hint,
+        db_id=auth_info.get("db_id") or "default",
+        is_public=True,
+        limit=limit,
+    )
+    return {
+        "success": True,
+        "count": len(res.get("candidates", [])),
+        **res,
+    }
+
+
+@app.post("/api/public-search/family/add")
+def api_public_search_family_add(payload: PublicFamilyAddPayload):
+    """Allows campaign QR searchers to safely add a missed family member and train Local AI."""
+    from .modules.family_ai import LocalFamilyAI
+
+    ok, auth_info = PublicSearchManager.verify_family_access(
+        token=payload.token,
+        device_id=payload.device_id,
+        voter_id=payload.anchor_voter_id,
+        increment_view=False,
+    )
+    if not ok:
+        return JSONResponse(
+            status_code=403,
+            content={"success": False, "error": auth_info.get("error", "अनुमति अस्वीकृत।"), "error_code": auth_info.get("error_code", "FORBIDDEN")}
+        )
+
+    target_db_id = auth_info.get("db_id") or "default"
+    target_assembly = auth_info.get("assembly") or ""
+    target_raw = VoterDatabase.get_voter_by_id(payload.target_voter_id, is_public=True, db_id=target_db_id)
+    if not target_raw:
+        raise HTTPException(status_code=404, detail="मतदाता रिकॉर्ड उपलब्ध नहीं है अथवा गोपनीयता प्रतिबंधों के अधीन है।")
+    if target_assembly and (target_raw.get("assembly") or "") and target_raw.get("assembly") != target_assembly:
+        raise HTTPException(status_code=403, detail="यह मतदाता अनुमत विधानसभा क्षेत्र से संबंधित नहीं है।")
+
+    try:
+        return LocalFamilyAI.add_family_member(
+            anchor_voter_id=payload.anchor_voter_id,
+            target_voter_id=payload.target_voter_id,
+            db_id=target_db_id,
+            relation_hint=payload.relation_hint,
+            reporter_mode="public_qr",
+            added_by=auth_info.get("searcher_name") or "public_qr",
+            is_public=True,
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -4268,74 +5655,101 @@ async def restore_database(file: UploadFile = File(...)):
 @app.get("/api/database/part-analytics", dependencies=[Depends(verify_user_access)])
 def get_part_analytics(request: Request, db_id: Optional[str] = Query(None)):
     """Returns per-part voter analytics: total, male, female, muslim, top caste, etc."""
-    if not VoterDatabase._initialized:
-        VoterDatabase.init_db(db_id=db_id)
+    VoterDatabase._ensure_ready(db_id=db_id)
 
-    is_op = is_operator_request(request)
+    hide_caste = bool(is_caste_redacted_request(request) or not LicenseGuard.is_feature_enabled("demographics"))
 
     with VoterDatabase.get_connection(db_id=db_id, purpose="read") as conn:
         cursor = conn.cursor()
-        cursor.execute("""
-            SELECT
-                part_no,
-                polling_station,
-                COUNT(*) as total,
-                SUM(CASE WHEN gender = 'पुरुष' AND is_deleted = 0 THEN 1 ELSE 0 END) as male,
-                SUM(CASE WHEN gender = 'महिला' AND is_deleted = 0 THEN 1 ELSE 0 END) as female,
-                SUM(CASE WHEN is_muslim = 1 AND is_deleted = 0 THEN 1 ELSE 0 END) as muslim,
-                SUM(CASE WHEN is_deleted = 0 THEN 1 ELSE 0 END) as active,
-                SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END) as deleted
-            FROM voters
-            GROUP BY part_no
-            ORDER BY CAST(part_no AS INTEGER);
-        """)
-        parts_raw = cursor.fetchall()
 
-        parts = []
-        for row in parts_raw:
-            part_no = row["part_no"] or "अज्ञात"
-            active = row["active"] or 0
-
-            # Find top caste for this part
-            top_caste = None
-            top_caste_count = 0
-            if not is_op:
-                cursor.execute("""
-                    SELECT caste_key, COUNT(*) as cnt
+        if not hide_caste:
+            # Single query: base stats + top caste via window function
+            cursor.execute("""
+                WITH base AS (
+                    SELECT
+                        part_no,
+                        MAX(polling_station)                                                   AS polling_station,
+                        COUNT(*)                                                               AS total,
+                        SUM(CASE WHEN is_deleted = 0 THEN 1 ELSE 0 END)                       AS active,
+                        SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END)                       AS deleted,
+                        SUM(CASE WHEN gender = 'पुरुष' AND is_deleted = 0 THEN 1 ELSE 0 END)   AS male,
+                        SUM(CASE WHEN gender = 'महिला' AND is_deleted = 0 THEN 1 ELSE 0 END)   AS female,
+                        SUM(CASE WHEN is_muslim = 1   AND is_deleted = 0 THEN 1 ELSE 0 END)   AS muslim
                     FROM voters
-                    WHERE part_no = ? AND caste_key IS NOT NULL AND caste_key != '' AND caste_key != 'muslim' AND is_deleted = 0
-                    GROUP BY caste_key
-                    ORDER BY cnt DESC
-                    LIMIT 1;
-                """, (row["part_no"],))
-                top_caste_row = cursor.fetchone()
-                top_caste = top_caste_row["caste_key"] if top_caste_row else None
-                top_caste_count = top_caste_row["cnt"] if top_caste_row else 0
+                    GROUP BY part_no
+                ),
+                caste_counts AS (
+                    SELECT part_no, caste_key, COUNT(*) AS cnt
+                    FROM voters
+                    WHERE caste_key IS NOT NULL AND caste_key != '' AND caste_key != 'muslim'
+                      AND is_deleted = 0
+                    GROUP BY part_no, caste_key
+                ),
+                top_caste AS (
+                    SELECT part_no, caste_key, cnt,
+                           ROW_NUMBER() OVER (PARTITION BY part_no ORDER BY cnt DESC) AS rn
+                    FROM caste_counts
+                )
+                SELECT b.*,
+                       tc.caste_key AS top_caste,
+                       tc.cnt       AS top_caste_count
+                FROM base b
+                LEFT JOIN top_caste tc ON b.part_no = tc.part_no AND tc.rn = 1
+                ORDER BY CAST(b.part_no AS INTEGER);
+            """)
+            rows = cursor.fetchall()
 
-            muslim_count = row["muslim"] or 0
-            muslim_pct = round((muslim_count / active * 100), 1) if active > 0 else 0.0
-            hindu_count = max(0, active - muslim_count)
-            hindu_pct = round((hindu_count / active * 100), 1) if active > 0 else 0.0
-
-            part_data = {
-                "part_no": part_no,
-                "polling_station": row["polling_station"] or "",
-                "total": row["total"] or 0,
-                "active": active,
-                "male": row["male"] or 0,
-                "female": row["female"] or 0,
-                "deleted": row["deleted"] or 0
-            }
-            if not is_op:
-                part_data.update({
-                    "hindu": hindu_count,
-                    "hindu_pct": hindu_pct,
-                    "muslim": muslim_count,
-                    "muslim_pct": muslim_pct,
-                    "top_caste": top_caste,
-                    "top_caste_count": top_caste_count
+            parts = []
+            for row in rows:
+                part_no = row["part_no"] or "अज्ञात"
+                active  = row["active"] or 0
+                muslim_count = row["muslim"] or 0
+                muslim_pct = round(muslim_count / active * 100, 1) if active > 0 else 0.0
+                hindu_count = max(0, active - muslim_count)
+                hindu_pct   = round(hindu_count / active * 100, 1) if active > 0 else 0.0
+                parts.append({
+                    "part_no":        part_no,
+                    "polling_station": row["polling_station"] or "",
+                    "total":          row["total"] or 0,
+                    "active":         active,
+                    "male":           row["male"] or 0,
+                    "female":         row["female"] or 0,
+                    "deleted":        row["deleted"] or 0,
+                    "hindu":          hindu_count,
+                    "hindu_pct":      hindu_pct,
+                    "muslim":         muslim_count,
+                    "muslim_pct":     muslim_pct,
+                    "top_caste":      row["top_caste"],
+                    "top_caste_count": row["top_caste_count"] or 0,
                 })
-            parts.append(part_data)
+        else:
+            # Caste hidden — simpler aggregation query
+            cursor.execute("""
+                SELECT
+                    part_no,
+                    MAX(polling_station)                                                   AS polling_station,
+                    COUNT(*)                                                               AS total,
+                    SUM(CASE WHEN is_deleted = 0 THEN 1 ELSE 0 END)                       AS active,
+                    SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END)                       AS deleted,
+                    SUM(CASE WHEN gender = 'पुरुष' AND is_deleted = 0 THEN 1 ELSE 0 END)   AS male,
+                    SUM(CASE WHEN gender = 'महिला' AND is_deleted = 0 THEN 1 ELSE 0 END)   AS female
+                FROM voters
+                GROUP BY part_no
+                ORDER BY CAST(part_no AS INTEGER);
+            """)
+            rows = cursor.fetchall()
+            parts = [
+                {
+                    "part_no":        (row["part_no"] or "अज्ञात"),
+                    "polling_station": row["polling_station"] or "",
+                    "total":          row["total"] or 0,
+                    "active":         row["active"] or 0,
+                    "male":           row["male"] or 0,
+                    "female":         row["female"] or 0,
+                    "deleted":        row["deleted"] or 0,
+                }
+                for row in rows
+            ]
 
     return {"status": "success", "parts": parts, "total_parts": len(parts)}
 
@@ -4703,6 +6117,151 @@ def api_set_default_search_database(db_id: str):
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/database/upload", dependencies=[Depends(verify_admin_access)])
+async def api_upload_voter_database(
+    file: UploadFile = File(...),
+    mode: str = Form("new"),
+    db_name: Optional[str] = Form(None),
+    description: Optional[str] = Form(""),
+    target_db_id: Optional[str] = Form(None),
+    set_default_search: bool = Form(True),
+    set_active_target: bool = Form(True),
+):
+    """
+    Uploads a prepared SQLite voter database (.db/.sqlite/.sqlite3) directly into the platform.
+    Serves as the primary data ingestion workflow when PDF Scanning is disabled under Restricted Licenses.
+    Supports either creating a new registered database ('new') or replacing an existing one ('replace').
+    """
+    import sqlite3 as _sqlite3
+
+    orig_filename = (file.filename or "voters_upload.db").strip()
+    lower_fn = orig_filename.lower()
+    if not (lower_fn.endswith(".db") or lower_fn.endswith(".sqlite") or lower_fn.endswith(".sqlite3")):
+        raise HTTPException(
+            status_code=400,
+            detail="अमान्य फ़ाइल प्रकार: कृपया केवल मान्य SQLite डेटाबेस फ़ाइल (.db / .sqlite) ही अपलोड करें।"
+        )
+
+    clean_mode = (mode or "new").strip().lower()
+    if clean_mode not in ("new", "replace"):
+        raise HTTPException(status_code=400, detail="अमान्य अपलोड मोड: केवल 'new' या 'replace' अनुमत है।")
+
+    temp_path = BACKUP_DIR / f"upload_db_{uuid.uuid4().hex[:10]}.db"
+    try:
+        content = await file.read()
+        if not content or len(content) < 100 or not content.startswith(b"SQLite format 3\x00"):
+            raise HTTPException(
+                status_code=400,
+                detail="अपलोड की गई फ़ाइल एक मान्य SQLite डेटाबेस नहीं है।"
+            )
+
+        with open(str(temp_path), "wb") as f:
+            f.write(content)
+
+        # Validate SQLite integrity & presence of 'voters' table
+        try:
+            test_conn = _sqlite3.connect(str(temp_path), timeout=15.0)
+            has_voters = test_conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='voters';"
+            ).fetchone()
+            if not has_voters:
+                test_conn.close()
+                raise HTTPException(
+                    status_code=400,
+                    detail="अमान्य मतदाता डेटाबेस: इस फ़ाइल में 'voters' टेबल उपलब्ध नहीं है।"
+                )
+            uploaded_voters = test_conn.execute("SELECT COUNT(*) FROM voters;").fetchone()[0] or 0
+            test_conn.close()
+        except HTTPException:
+            raise
+        except _sqlite3.DatabaseError as db_err:
+            raise HTTPException(status_code=400, detail=f"डेटाबेस फ़ाइल क्षतिग्रस्त या अमान्य है: {db_err}")
+
+        def _cleanup_wal_files(db_file_path: Path):
+            for suffix in ("-wal", "-shm", "-journal"):
+                side_file = Path(f"{db_file_path}{suffix}")
+                try:
+                    if side_file.exists():
+                        side_file.unlink()
+                except Exception:
+                    pass
+
+        if clean_mode == "new":
+            display_name = (db_name or "").strip()
+            if not display_name:
+                stem = Path(orig_filename).stem
+                display_name = re.sub(r"[_\-]+", " ", stem).strip() or "अपलोड किया गया डेटाबेस"
+            created_info = DatabaseManager.create_database(
+                display_name,
+                (description or "").strip() or f"अपलोड द्वारा निर्मित ({orig_filename})",
+            )
+            final_db_id = created_info["id"]
+            final_path = DatabaseManager.get_db_path(final_db_id)
+            _cleanup_wal_files(final_path)
+            shutil.copy2(str(temp_path), str(final_path))
+        else:
+            sel_id = (target_db_id or "").strip()
+            if not sel_id:
+                raise HTTPException(status_code=400, detail="बदलने (Replace) के लिए लक्ष्य डेटाबेस चुनना अनिवार्य है।")
+            existing_info = DatabaseManager.get_database_info(sel_id)
+            if not existing_info:
+                raise HTTPException(status_code=404, detail=f"डेटाबेस ID '{sel_id}' नहीं मिला।")
+            final_db_id = sel_id
+            final_path = DatabaseManager.get_db_path(final_db_id)
+            if final_path.exists():
+                pre_bak = BACKUP_DIR / f"pre_upload_{final_db_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+                try:
+                    src_c = _sqlite3.connect(str(final_path), timeout=15.0)
+                    dst_c = _sqlite3.connect(str(pre_bak), timeout=15.0)
+                    src_c.backup(dst_c)
+                    dst_c.close()
+                    src_c.close()
+                except Exception:
+                    shutil.copy2(str(final_path), str(pre_bak))
+            _cleanup_wal_files(final_path)
+            shutil.copy2(str(temp_path), str(final_path))
+
+        # Ensure schema compatibility (ai_search, deleted, local survey tables, indexes)
+        VoterDatabase._initialized = False
+        VoterDatabase.init_db(db_id=final_db_id)
+
+        if set_active_target:
+            try:
+                DatabaseManager.set_active_target(final_db_id)
+            except Exception:
+                pass
+        if set_default_search:
+            try:
+                DatabaseManager.set_default_search(final_db_id)
+            except Exception:
+                pass
+
+        db_info = DatabaseManager.get_database_info(final_db_id) or {"id": final_db_id, "name": final_db_id}
+        log_admin_action(
+            "upload_database",
+            None,
+            f"Uploaded voter DB '{orig_filename}' -> id='{final_db_id}' (mode={clean_mode}, voters={uploaded_voters})",
+        )
+        return {
+            "status": "success",
+            "db_id": final_db_id,
+            "database": db_info,
+            "total_voters": db_info.get("total_voters", uploaded_voters),
+            "total_parts": db_info.get("total_parts", 0),
+            "message": f"डेटाबेस '{db_info.get('name', final_db_id)}' सफलतापूर्वक अपलोड व सक्रिय कर दिया गया! ({int(db_info.get('total_voters', uploaded_voters)):,} मतदाता)",
+        }
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=f"डेटाबेस अपलोड विफल: {str(ex)}")
+    finally:
+        try:
+            if temp_path.exists():
+                temp_path.unlink()
+        except Exception:
+            pass
 
 
 @app.delete("/api/admin/databases/{db_id}", dependencies=[Depends(verify_admin_access)])
@@ -7708,6 +9267,462 @@ async def export_panchayat_search_excel(req: PanchayatSearchExportRequest):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==============================================================================
+# 📝 FORM 6 AADHAAR GOOGLE OCR, AUTO-FILL & SINGLE-A4 PRINT ENDPOINTS
+# ==============================================================================
+
+def _require_logged_in_non_public(user: Dict[str, Any]):
+    """Ensures Form 6 Aadhaar workflows are restricted to authenticated logged-in users (not public QR visitors)."""
+    if not user or (user.get("role") or "").lower() == "public":
+        raise HTTPException(
+            status_code=403,
+            detail="यह सुविधा केवल लॉगिन किए गए उपयोगकर्ताओं (User / Operator / Admin) के लिए उपलब्ध है।"
+        )
+
+
+def _is_admin_or_operator_user(user: Dict[str, Any]) -> bool:
+    role = (user.get("role") or "").strip().lower()
+    uname = (user.get("username") or "").strip().lower()
+    return role in ("admin", "operator", "superadmin") or uname == "harshsamrat" or bool(user.get("is_superadmin"))
+
+
+@app.get("/api/form6/ocr-status", dependencies=[Depends(verify_user_access)])
+def api_form6_ocr_status(user: Dict[str, Any] = Depends(verify_user_access)):
+    _require_logged_in_non_public(user)
+    k = Form6Service.get_google_ocr_key()
+    return {
+        "has_google_ocr_key": bool(k),
+        "masked_key": f"{k[:6]}...{k[-4:]}" if len(k) > 10 else ("***" if k else ""),
+        "max_combined_kb": 2048,
+    }
+
+
+@app.get("/api/form6/handwriting-font.ttf", dependencies=[Depends(verify_user_access)])
+def api_form6_handwriting_font(
+    style: str = Query("kalam"),
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    """Serves Form 6 handwriting TTF (Kalam default, or Font Studio personal handwriting when style=custom)."""
+    _require_logged_in_non_public(user)
+    req_style = (style or "kalam").strip().lower()
+    if req_style == "custom":
+        from .modules.font_studio_service import OUTPUT_FONT_PATH
+        target = OUTPUT_FONT_PATH if OUTPUT_FONT_PATH.exists() else BASE_FONT_PATH
+    else:
+        target = BASE_FONT_PATH
+    if not target.exists():
+        target = FontStudioService.get_active_font_path()
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Kalam handwriting font not found.")
+    return FileResponse(
+        str(target),
+        media_type="font/ttf",
+        headers={
+            "Cache-Control": "no-cache, max-age=0",
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+
+
+@app.post("/api/form6/ocr-aadhaar")
+async def api_form6_ocr_aadhaar(
+    request: Request,
+    front_image: UploadFile = File(...),
+    back_image: UploadFile = File(...),
+    anchor_voter_id: Optional[int] = Form(None),
+    db_id: Optional[str] = Form(None),
+    relation_to_anchor: Optional[str] = Form(""),
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    """
+    Compresses Aadhaar Front + Back photos (< 2 MB combined), scans via Google OCR,
+    and auto-fills ECI Form 6 fields using Aadhaar + Family Anchor Voter details.
+    """
+    _require_logged_in_non_public(user)
+    try:
+        front_raw = await front_image.read()
+        back_raw = await back_image.read()
+        front_jpg, back_jpg = Form6Service.compress_aadhaar_pair(front_raw, back_raw)
+        front_jpg_before_rot = front_jpg
+
+        ocr_data, ocr_engine, ocr_note = Form6Service.scan_aadhaar_with_google_ocr(front_jpg, back_jpg)
+
+        # First crop excess background outside lamination + rotate upright cleanly (natural colors)
+        f_rot = int(ocr_data.get("front_rotation_cw") or 0)
+        b_rot = int(ocr_data.get("back_rotation_cw") or 0)
+        front_upright_raw, front_card_cropped, front_crop_rect = Form6Service.get_upright_cropped_card_raw(
+            front_jpg_before_rot,
+            card_box_2d=ocr_data.get("front_card_box_2d"),
+            rotation_cw=f_rot,
+        )
+
+        # Extract accurate passport portrait using upright cropped card + coordinate alignment & margin refinement
+        photo_jpg = Form6Service.extract_applicant_photo_from_front(
+            front_jpg_before_rot=front_jpg_before_rot,
+            photo_box_2d=ocr_data.get("photo_box_2d"),
+            front_rotation_cw=f_rot,
+            front_jpg_upright=front_upright_raw,
+            card_crop_rect=front_crop_rect,
+        )
+
+        # Apply anti-glare & crisp matte print enhancement on Front, and crop/rotate/enhance Back
+        front_jpg = Form6Service.enhance_aadhaar_for_print(front_upright_raw)
+        back_jpg, back_card_cropped = Form6Service.crop_rotate_and_enhance_card(
+            back_jpg,
+            card_box_2d=ocr_data.get("back_card_box_2d"),
+            rotation_cw=b_rot,
+            auto_enhance=True,
+        )
+
+        front_jpg, back_jpg = Form6Service.ensure_pair_under_limit(
+            front_jpg,
+            back_jpg,
+            reserve_bytes=len(photo_jpg or b""),
+        )
+
+        temp_token = Form6Service.save_temp_images(front_jpg, back_jpg, photo_jpg=photo_jpg)
+
+        anchor_voter: Optional[Dict[str, Any]] = None
+        family_members: List[Dict[str, Any]] = []
+        eff_db_id = (db_id or "").strip() or None
+        if anchor_voter_id:
+            try:
+                from .modules.family_ai import LocalFamilyAI
+                fam = LocalFamilyAI.find_voter_family(int(anchor_voter_id), db_id=eff_db_id, include_tree=False)
+                if fam and fam.get("anchor_voter"):
+                    anchor_voter = fam["anchor_voter"]
+                    family_members = list(fam.get("same_part_members") or []) + list(fam.get("cross_part_members") or [])
+            except Exception:
+                anchor_voter = VoterDatabase.get_voter_by_id(int(anchor_voter_id), db_id=eff_db_id)
+
+        draft = Form6Service.build_form6_draft(
+            ocr_data=ocr_data,
+            anchor_voter=anchor_voter,
+            family_members=family_members,
+            relation_to_anchor=relation_to_anchor or "",
+        )
+        draft["db_id"] = eff_db_id or ""
+
+        front_sz = len(front_jpg)
+        back_sz = len(back_jpg)
+        photo_sz = len(photo_jpg) if photo_jpg else 0
+        return {
+            "success": True,
+            "temp_token": temp_token,
+            "front_image_url": f"/api/form6/temp-image/{temp_token}/front",
+            "back_image_url": f"/api/form6/temp-image/{temp_token}/back",
+            "photo_image_url": f"/api/form6/temp-image/{temp_token}/photo" if photo_jpg else "",
+            "front_image_size": front_sz,
+            "back_image_size": back_sz,
+            "photo_image_size": photo_sz,
+            "total_image_size": front_sz + back_sz + photo_sz,
+            "front_rotated_deg": f_rot,
+            "back_rotated_deg": b_rot,
+            "front_card_cropped": front_card_cropped,
+            "back_card_cropped": back_card_cropped,
+            "brightness_enhanced": True,
+            "has_applicant_photo": bool(photo_jpg),
+            "ocr_engine": ocr_engine,
+            "ocr_note": ocr_note,
+            "ocr_data": ocr_data,
+            "draft": draft,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        import logging
+        logging.getLogger("voter_api").exception(f"Form 6 Aadhaar OCR failed: {exc}")
+        raise HTTPException(status_code=500, detail=f"आधार स्कैन में त्रुटि: {str(exc)}")
+
+
+@app.get("/api/form6/temp-image/{temp_token}/{side}")
+def api_form6_temp_image(
+    temp_token: str,
+    side: str,
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    _require_logged_in_non_public(user)
+    p = Form6Service.get_temp_image_path(temp_token, side)
+    if not p:
+        raise HTTPException(status_code=404, detail="अस्थायी फोटो उपलब्ध नहीं है।")
+    return FileResponse(str(p), media_type="image/jpeg")
+
+
+@app.post("/api/form6/rotate-temp/{temp_token}/{side}")
+def api_form6_rotate_temp_image(
+    temp_token: str,
+    side: str,
+    degrees: int = Query(90),
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    """Rotates temporary compressed Aadhaar image clockwise and preserves <= 2 MB combined limit."""
+    _require_logged_in_non_public(user)
+    try:
+        sz = Form6Service.rotate_temp_image(temp_token, side, degrees)
+        pp = Form6Service.get_temp_image_path(temp_token, "photo")
+        return {
+            "success": True,
+            "front_image_url": f"/api/form6/temp-image/{temp_token}/front?t={int(time.time()*1000)}",
+            "back_image_url": f"/api/form6/temp-image/{temp_token}/back?t={int(time.time()*1000)}",
+            "photo_image_url": f"/api/form6/temp-image/{temp_token}/photo?t={int(time.time()*1000)}" if pp else "",
+            **sz,
+        }
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.post("/api/form6/applications/{app_id}/rotate/{side}")
+def api_form6_rotate_saved_image(
+    app_id: int,
+    side: str,
+    degrees: int = Query(90),
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    """Rotates saved Aadhaar image clockwise (allowed for submitter, operator, or admin) while enforcing <= 2 MB."""
+    _require_logged_in_non_public(user)
+    existing = Form6Service.get_application(app_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन नहीं मिला।")
+    if not _is_admin_or_operator_user(user):
+        if (existing.get("submitted_by") or "").lower() != (user.get("username") or "").lower():
+            raise HTTPException(status_code=403, detail="फोटो रोटेट अनुमति केवल आवेदनकर्ता, ऑपरेटर या एडमिन को है।")
+    try:
+        updated = Form6Service.rotate_saved_application_image(app_id, side, degrees)
+        if not updated:
+            raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन या फोटो नहीं मिला।")
+        return {"success": True, "application": updated}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+class Form6CreateRequest(BaseModel):
+    temp_token: Optional[str] = None
+    front_image_base64: Optional[str] = None
+    back_image_base64: Optional[str] = None
+    db_id: Optional[str] = ""
+    assembly: Optional[str] = ""
+    part_no: Optional[str] = ""
+    polling_station: Optional[str] = ""
+    applicant_name_hi: str
+    applicant_name_en: Optional[str] = ""
+    relation_type: Optional[str] = "पिता"
+    relative_name_hi: Optional[str] = ""
+    relative_name_en: Optional[str] = ""
+    gender: Optional[str] = "पुरुष"
+    dob: Optional[str] = ""
+    age: Optional[int] = None
+    aadhaar_number: Optional[str] = ""
+    mobile: Optional[str] = ""
+    email: Optional[str] = ""
+    house_no: Optional[str] = ""
+    street_locality: Optional[str] = ""
+    village_town: Optional[str] = ""
+    post_office: Optional[str] = ""
+    tehsil: Optional[str] = ""
+    district: Optional[str] = ""
+    state: Optional[str] = "उत्तर प्रदेश"
+    pincode: Optional[str] = ""
+    disability: Optional[str] = "कोई नहीं"
+    birth_place: Optional[str] = ""
+    residence_since: Optional[str] = ""
+    declaration_place: Optional[str] = ""
+    declaration_date: Optional[str] = ""
+    anchor_voter_id: Optional[int] = None
+    anchor_name: Optional[str] = ""
+    anchor_serial_no: Optional[int] = None
+    anchor_part_no: Optional[str] = ""
+    anchor_house_no: Optional[str] = ""
+    anchor_epic_no: Optional[str] = ""
+    anchor_relation_label: Optional[str] = ""
+    family_rel_serial_no: Optional[int] = None
+    family_rel_part_no: Optional[str] = ""
+    ocr_engine: Optional[str] = ""
+    notes: Optional[str] = ""
+
+
+@app.post("/api/form6/applications")
+def api_form6_create_application(
+    req: Form6CreateRequest,
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    """Saves an auto-filled Form 6 application and its compressed (<2MB) Aadhaar Front+Back photos."""
+    _require_logged_in_non_public(user)
+    if not (req.applicant_name_hi or "").strip():
+        raise HTTPException(status_code=400, detail="आवेदक का नाम अनिवार्य है।")
+
+    front_jpg: Optional[bytes] = None
+    back_jpg: Optional[bytes] = None
+    photo_jpg: Optional[bytes] = None
+
+    if req.temp_token:
+        fp = Form6Service.get_temp_image_path(req.temp_token, "front")
+        bp = Form6Service.get_temp_image_path(req.temp_token, "back")
+        pp = Form6Service.get_temp_image_path(req.temp_token, "photo")
+        if fp and bp:
+            front_jpg = fp.read_bytes()
+            back_jpg = bp.read_bytes()
+        if pp:
+            photo_jpg = pp.read_bytes()
+
+    if (not front_jpg or not back_jpg) and req.front_image_base64 and req.back_image_base64:
+        def _decode_b64(s: str) -> bytes:
+            raw = s.split(",", 1)[1] if "," in s else s
+            return base64.b64decode(raw)
+        front_jpg, back_jpg = Form6Service.compress_aadhaar_pair(
+            _decode_b64(req.front_image_base64),
+            _decode_b64(req.back_image_base64),
+        )
+
+    if not front_jpg or not back_jpg:
+        raise HTTPException(
+            status_code=400,
+            detail="आधार कार्ड के आगे और पीछे दोनों तरफ के फोटो उपलब्ध नहीं हैं। कृपया पुनः फोटो अपलोड करें।"
+        )
+
+    try:
+        saved = Form6Service.create_application(
+            data=req.dict(),
+            front_jpg=front_jpg,
+            back_jpg=back_jpg,
+            submitted_by=user.get("username") or "user",
+            submitted_role=user.get("role") or "user",
+            ocr_engine=req.ocr_engine or "",
+            photo_jpg=photo_jpg,
+        )
+        # Clean temp directory after saving permanently
+        if req.temp_token:
+            tmp_dir = Form6Service.get_temp_image_path(req.temp_token, "front")
+            if tmp_dir:
+                shutil.rmtree(tmp_dir.parent, ignore_errors=True)
+        log_admin_action(
+            "form6_created",
+            saved["id"],
+            f"Form 6 {saved['app_ref']} submitted for {saved['applicant_name_hi']} (part={saved['part_no']}, size={saved['total_image_size']} bytes)",
+            username=user.get("username") or "user",
+        )
+        return {"success": True, "application": saved}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"फॉर्म 6 सहेजने में त्रुटि: {str(exc)}")
+
+
+@app.get("/api/form6/applications")
+def api_form6_list_applications(
+    status: Optional[str] = Query("all"),
+    part_no: Optional[str] = Query("all"),
+    q: Optional[str] = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    """Admin/Operator retrieve all Form 6 records; regular logged-in users see their own submissions."""
+    _require_logged_in_non_public(user)
+    scoped_user = None if _is_admin_or_operator_user(user) else (user.get("username") or "")
+    res = Form6Service.list_applications(
+        submitted_by=scoped_user,
+        status=status,
+        part_no=part_no,
+        query=q,
+        limit=limit,
+    )
+    return {"success": True, **res}
+
+
+@app.get("/api/form6/applications/{app_id}")
+def api_form6_get_application(app_id: int, user: Dict[str, Any] = Depends(verify_user_access)):
+    _require_logged_in_non_public(user)
+    app_rec = Form6Service.get_application(app_id)
+    if not app_rec:
+        raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन नहीं मिला।")
+    if not _is_admin_or_operator_user(user):
+        if (app_rec.get("submitted_by") or "").lower() != (user.get("username") or "").lower():
+            raise HTTPException(status_code=403, detail="आपको यह आवेदन देखने की अनुमति नहीं है।")
+    return {"success": True, "application": app_rec}
+
+
+@app.put("/api/form6/applications/{app_id}")
+def api_form6_update_application(
+    app_id: int,
+    updates: Dict[str, Any] = Body(...),
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    _require_logged_in_non_public(user)
+    existing = Form6Service.get_application(app_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन नहीं मिला।")
+    if not _is_admin_or_operator_user(user):
+        if (existing.get("submitted_by") or "").lower() != (user.get("username") or "").lower():
+            raise HTTPException(status_code=403, detail="संपादन अनुमति केवल एडमिन, ऑपरेटर या आवेदनकर्ता को है।")
+        # Regular users cannot overwrite administrative status
+        updates.pop("status", None)
+    updated = Form6Service.update_application(app_id, updates)
+    log_admin_action(
+        "form6_updated",
+        app_id,
+        f"Updated Form 6 {existing.get('app_ref')}",
+        username=user.get("username") or "user",
+    )
+    return {"success": True, "application": updated}
+
+
+@app.post("/api/form6/applications/{app_id}/mark-printed")
+def api_form6_mark_printed(
+    app_id: int,
+    user: Dict[str, Any] = Depends(verify_operator_or_admin_access),
+):
+    updated = Form6Service.mark_printed(app_id, printed_by=user.get("username") or "admin")
+    if not updated:
+        raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन नहीं मिला।")
+    log_admin_action(
+        "form6_printed",
+        app_id,
+        f"Printed Form 6 {updated.get('app_ref')} (count={updated.get('print_count')})",
+        username=user.get("username") or "admin",
+    )
+    return {"success": True, "application": updated}
+
+
+@app.delete("/api/form6/applications/{app_id}")
+def api_form6_delete_application(
+    app_id: int,
+    user: Dict[str, Any] = Depends(verify_admin_access),
+):
+    if (user.get("role") or "").lower() not in ("admin", "superadmin"):
+        raise HTTPException(status_code=403, detail="फॉर्म 6 हटाने की अनुमति केवल एडमिन को है।")
+    existing = Form6Service.get_application(app_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन नहीं मिला।")
+    Form6Service.delete_application(app_id)
+    log_admin_action(
+        "form6_deleted",
+        app_id,
+        f"Deleted Form 6 {existing.get('app_ref')} ({existing.get('applicant_name_hi')})",
+        username=user.get("username") or "admin",
+    )
+    return {"success": True, "message": "फॉर्म 6 आवेदन सफलतापूर्वक हटा दिया गया।"}
+
+
+@app.get("/api/form6/applications/{app_id}/image/{side}")
+def api_form6_get_image(
+    app_id: int,
+    side: str,
+    user: Dict[str, Any] = Depends(verify_user_access),
+):
+    _require_logged_in_non_public(user)
+    app_rec = Form6Service.get_application(app_id)
+    if not app_rec:
+        raise HTTPException(status_code=404, detail="फॉर्म 6 आवेदन नहीं मिला।")
+    if not _is_admin_or_operator_user(user):
+        if (app_rec.get("submitted_by") or "").lower() != (user.get("username") or "").lower():
+            raise HTTPException(status_code=403, detail="आपको यह फ़ोटो देखने की अनुमति नहीं है।")
+    p = Form6Service.get_image_path(app_id, side)
+    if not p:
+        raise HTTPException(status_code=404, detail="आधार फोटो उपलब्ध नहीं है।")
+    return FileResponse(str(p), media_type="image/jpeg")
 
 
 # Mount Frontend static files for assets, css, js

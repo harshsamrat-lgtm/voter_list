@@ -9,7 +9,7 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Amita:wght@400;700&family=Dekko&family=Kalam:wght@400;700&family=Tillana:wght@500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
@@ -43,6 +43,12 @@
                 <button type="button" class="portal-refresh-btn" id="portalRefreshBtn" title="पेज एवं डेटा पुनः लोड करें (Refresh)">
                     <i data-lucide="rotate-cw" style="width: 14px; height: 14px;"></i>
                     <span>रिफ्रेश</span>
+                </button>
+
+                <!-- Logged-in User: My Form 6 Submissions Button -->
+                <button type="button" id="myForm6NavBtn" class="admin-link-btn" onclick="window.openMyForm6ListModal()" title="मेरे जमा किए गए फॉर्म 6 आवेदन" style="display: none; background: rgba(5, 150, 105, 0.12); color: #047857; border: 1px solid rgba(5, 150, 105, 0.35);">
+                    <i data-lucide="file-text" style="width: 14px; height: 14px;"></i>
+                    <span>फॉर्म 6</span>
                 </button>
 
                 <!-- Link to Panchayat Search Portal (Hidden in Special Campaign QR mode) -->
@@ -486,7 +492,10 @@
                         <div id="familyModalSubtitle" style="font-size: 0.76rem; color: #E2E8F0;">समान भाग संख्या व समान नगर/ग्राम आधारित पारिवारिक पहचान</div>
                     </div>
                 </div>
-                <button type="button" class="family-modal-close" onclick="closeFamilyModal()" aria-label="बंद करें">✕</button>
+                <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                    <button type="button" id="portalFamilyMaxBtn" class="family-modal-max-btn" onclick="window.togglePortalFamilyMaximize()" title="बड़ी स्क्रीन पर देखें (Maximize)" aria-label="बड़ी स्क्रीन पर देखें">⛶</button>
+                    <button type="button" class="family-modal-close" onclick="closeFamilyModal()" aria-label="बंद करें">✕</button>
+                </div>
             </div>
             <div id="familyModalBody" class="family-modal-body">
                 <div style="padding: 28px; text-align: center; color: #64748B;">परिवार के सभी वोट लोड हो रहे हैं...</div>
@@ -500,8 +509,201 @@
         </div>
     </div>
 
+    <!-- 4️⃣ Form 6 Aadhaar Capture & Auto-Fill Modal (Logged-in Users Only) -->
+    <div id="portalForm6Modal" class="family-modal-overlay" style="display: none; z-index: 1260;">
+        <div class="family-modal-card" style="max-width: 920px; width: 96%;">
+            <div class="family-modal-header" style="background: linear-gradient(135deg, #065F46, #047857);">
+                <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                    <span style="font-size:1.35rem; flex-shrink:0;">🪪</span>
+                    <div style="min-width:0;">
+                        <h3 style="margin:0; font-size:1.02rem; font-weight:800; color:#FFFFFF;">नया सदस्य फॉर्म 6 — आधार कार्ड (स्मार्ट स्कैन + हैंडराइटिंग)</h3>
+                        <div style="font-size:0.75rem; color:#D1FAE5;">दोनों तरफ के फोटो (कुल ≤ 2 MB) से स्वतः सरकारी प्ररूप-6 भरें</div>
+                    </div>
+                </div>
+                <button type="button" class="family-modal-close" onclick="window.closePortalForm6Modal()" aria-label="बंद करें">✕</button>
+            </div>
+            <div id="portalForm6Body" class="family-modal-body" style="padding:14px 16px; max-height:78vh; overflow-y:auto;">
+                <!-- Family Anchor Summary -->
+                <div id="portalF6AnchorBanner" style="background:#EFF6FF; border:1px solid #BFDBFE; border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:0.82rem; color:#1E3A8A;"></div>
+
+                <!-- Step 1: Capture Front & Back Aadhaar Photos -->
+                <div id="portalF6StepCapture">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px;">
+                        <div>
+                            <label style="display:block; font-size:0.78rem; font-weight:700; color:#334155; margin-bottom:4px;">परिवार के संबंधी से आवेदक का रिश्ता</label>
+                            <select id="portalF6RelToAnchor" style="width:100%; padding:8px 10px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:0.84rem; background:#fff;">
+                                <option value="पुत्र">पुत्र (Son)</option>
+                                <option value="पुत्री">पुत्री (Daughter)</option>
+                                <option value="पत्नी">पत्नी (Wife)</option>
+                                <option value="पति">पति (Husband)</option>
+                                <option value="पुत्रवधू">पुत्रवधू (Daughter-in-law)</option>
+                                <option value="भाई">भाई (Brother)</option>
+                                <option value="बहन">बहन (Sister)</option>
+                                <option value="माता">माता (Mother)</option>
+                                <option value="पिता">पिता (Father)</option>
+                                <option value="परिवार सदस्य">अन्य परिजन</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block; font-size:0.78rem; font-weight:700; color:#334155; margin-bottom:4px;">आवेदक का मोबाइल नंबर (वैकल्पिक)</label>
+                            <input type="tel" id="portalF6MobileInput" maxlength="10" inputmode="numeric" placeholder="10 अंकों का मोबाइल नंबर" style="width:100%; padding:8px 10px; border:1.5px solid #CBD5E1; border-radius:8px; font-size:0.84rem; box-sizing:border-box;">
+                        </div>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-bottom:10px;">
+                        <div id="portalF6FrontBox" ondragover="event.preventDefault();this.style.background='#EFF6FF';" ondragleave="this.style.background='#F8FAFC';" ondrop="window.handlePortalAadhaarDrop(event,'front',this)" style="border:2px dashed #3B82F6; border-radius:10px; padding:10px; background:#F8FAFC; text-align:center;">
+                            <div style="font-weight:800; color:#1E40AF; font-size:0.85rem; margin-bottom:6px;">🪪 1. आधार कार्ड आगे का भाग (Front) *</div>
+                            <input type="file" id="portalF6FrontCameraInput" accept="image/*" capture="environment" style="display:none;" onchange="window.handlePortalAadhaarFile('front', this)">
+                            <input type="file" id="portalF6FrontFileInput" accept="image/*" style="display:none;" onchange="window.handlePortalAadhaarFile('front', this)">
+                            <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap;">
+                                <button type="button" onclick="document.getElementById('portalF6FrontCameraInput')?.click()" style="background:#2563EB; color:#fff; border:none; padding:7px 11px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.78rem;">
+                                    📸 फोटो खींचें
+                                </button>
+                                <button type="button" onclick="document.getElementById('portalF6FrontFileInput')?.click()" style="background:#fff; color:#1E40AF; border:1.5px solid #3B82F6; padding:6px 11px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.78rem;">
+                                    📁 गैलरी / फ़ाइल अपलोड
+                                </button>
+                            </div>
+                            <div id="portalF6FrontSize" style="font-size:0.73rem; color:#64748B; margin-top:5px;">फोटो खींचें या फ़ाइल चुनें / खींचकर छोड़ें</div>
+                            <img id="portalF6FrontPreview" alt="Front Preview" style="display:none; width:100%; max-height:155px; object-fit:contain; margin-top:8px; border-radius:6px; border:1px solid #CBD5E1; background:#fff;">
+                            <button type="button" id="portalF6FrontRotateBtn" onclick="window.rotatePortalAadhaarSide('front')" style="display:none; margin:6px auto 0; background:#F1F5F9; color:#1E3A8A; border:1px solid #94A3B8; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer;">
+                                ↻ 90° घुमाएँ
+                            </button>
+                        </div>
+                        <div id="portalF6BackBox" ondragover="event.preventDefault();this.style.background='#ECFDF5';" ondragleave="this.style.background='#F8FAFC';" ondrop="window.handlePortalAadhaarDrop(event,'back',this)" style="border:2px dashed #059669; border-radius:10px; padding:10px; background:#F8FAFC; text-align:center;">
+                            <div style="font-weight:800; color:#065F46; font-size:0.85rem; margin-bottom:6px;">🪪 2. आधार कार्ड पीछे का भाग (Back) *</div>
+                            <input type="file" id="portalF6BackCameraInput" accept="image/*" capture="environment" style="display:none;" onchange="window.handlePortalAadhaarFile('back', this)">
+                            <input type="file" id="portalF6BackFileInput" accept="image/*" style="display:none;" onchange="window.handlePortalAadhaarFile('back', this)">
+                            <div style="display:flex; gap:6px; justify-content:center; flex-wrap:wrap;">
+                                <button type="button" onclick="document.getElementById('portalF6BackCameraInput')?.click()" style="background:#059669; color:#fff; border:none; padding:7px 11px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.78rem;">
+                                    📸 फोटो खींचें
+                                </button>
+                                <button type="button" onclick="document.getElementById('portalF6BackFileInput')?.click()" style="background:#fff; color:#065F46; border:1.5px solid #059669; padding:6px 11px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.78rem;">
+                                    📁 गैलरी / फ़ाइल अपलोड
+                                </button>
+                            </div>
+                            <div id="portalF6BackSize" style="font-size:0.73rem; color:#64748B; margin-top:5px;">फोटो खींचें या फ़ाइल चुनें / खींचकर छोड़ें</div>
+                            <img id="portalF6BackPreview" alt="Back Preview" style="display:none; width:100%; max-height:155px; object-fit:contain; margin-top:8px; border-radius:6px; border:1px solid #CBD5E1; background:#fff;">
+                            <button type="button" id="portalF6BackRotateBtn" onclick="window.rotatePortalAadhaarSide('back')" style="display:none; margin:6px auto 0; background:#F1F5F9; color:#065F46; border:1px solid #94A3B8; padding:4px 10px; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer;">
+                                ↻ 90° घुमाएँ
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="portalF6SizeBadge" style="padding:7px 12px; border-radius:8px; background:#F1F5F9; border:1px solid #CBD5E1; font-size:0.78rem; color:#334155; font-weight:700; margin-bottom:10px; text-align:center;">
+                        दोनों तरफ के फोटो का कुल आकार: 0 KB (अधिकतम सीमा: 2048 KB / 2 MB) • 🔄 अपने-आप रोटेट (Auto-Rotate) सक्रिय
+                    </div>
+
+                    <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+                        <button type="button" id="portalF6ScanBtn" onclick="window.runPortalAadhaarGoogleOcr()" style="background:linear-gradient(135deg,#047857,#065F46); color:#fff; border:none; padding:10px 20px; border-radius:9px; font-weight:800; font-size:0.9rem; cursor:pointer; box-shadow:0 4px 12px rgba(4,120,87,0.25);">
+                            🔍 आधार कार्ड स्कैन कर फॉर्म 6 भरें
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Step 2: Auto-filled Handwritten Preview + Editable Review -->
+                <div id="portalF6StepReview" style="display:none; margin-top:14px;">
+                    <div id="portalF6OcrStatusBanner" style="padding:8px 12px; border-radius:8px; background:#ECFDF5; border:1px solid #A7F3D0; color:#065F46; font-size:0.8rem; font-weight:700; margin-bottom:10px;"></div>
+
+                    <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" id="portalF6TabPreviewBtn" onclick="window.switchPortalF6Tab('preview')" class="ft-tab-btn active" style="padding:7px 13px; border-radius:8px; border:1px solid #1E3A8A; background:#1E3A8A; color:#fff; font-weight:700; cursor:pointer; font-size:0.8rem;">
+                            ✍️ Kalam हैंडराइटिंग फॉर्म 6 पूर्वावलोकन (4 पेज)
+                        </button>
+                        <button type="button" id="portalF6TabEditBtn" onclick="window.switchPortalF6Tab('edit')" class="ft-tab-btn" style="padding:7px 13px; border-radius:8px; border:1px solid #CBD5E1; background:#fff; color:#334155; font-weight:700; cursor:pointer; font-size:0.8rem;">
+                            ✏️ विवरण सुधारें (Edit)
+                        </button>
+                        <button type="button" onclick="window.rotatePortalAadhaarSide('front')" style="padding:6px 10px; border-radius:7px; border:1px solid #94A3B8; background:#F8FAFC; color:#1E3A8A; font-weight:700; cursor:pointer; font-size:0.76rem;">
+                            ↻ आगे 90°
+                        </button>
+                        <button type="button" onclick="window.rotatePortalAadhaarSide('back')" style="padding:6px 10px; border-radius:7px; border:1px solid #94A3B8; background:#F8FAFC; color:#065F46; font-weight:700; cursor:pointer; font-size:0.76rem;">
+                            ↻ पीछे 90°
+                        </button>
+                        <div style="display:flex; align-items:center; gap:5px; margin-left:auto;">
+                            <label for="portalF6FontSelect" style="font-size:0.74rem; font-weight:700; color:#334155;">✍️ फॉन्ट:</label>
+                            <select id="portalF6FontSelect" onchange="window.changePortalF6Font(this.value)" style="padding:5px 8px; border-radius:7px; border:1px solid #94A3B8; background:#fff; font-size:0.76rem; font-weight:700; color:#1E3A8A;">
+                                <option value="kalam" selected>Kalam (हस्तलेखन — डिफ़ॉल्ट)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="portalF6ProformaPreviewWrap" style="overflow-x:auto; background:#F8FAFC; padding:8px; border-radius:8px; border:1px solid #CBD5E1;"></div>
+
+                    <div id="portalF6EditWrap" style="display:none; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:10px; padding:12px;">
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:9px; font-size:0.8rem;">
+                            <div><label style="font-weight:700;display:block;">आवेदक नाम (हिंदी) *</label><input type="text" id="pf6_applicant_name_hi" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">Applicant Name (English)</label><input type="text" id="pf6_applicant_name_en" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंध प्रकार</label><select id="pf6_relation_type" class="custom-select" style="width:100%;padding:6px 8px;"><option value="पिता">पिता</option><option value="पति">पति</option><option value="माता">माता</option><option value="पत्नी">पत्नी</option><option value="अन्य">अन्य</option></select></div>
+                            <div><label style="font-weight:700;display:block;">रिश्तेदार नाम (हिंदी)</label><input type="text" id="pf6_relative_name_hi" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">Relative Name (English)</label><input type="text" id="pf6_relative_name_en" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">लिंग</label><select id="pf6_gender" class="custom-select" style="width:100%;padding:6px 8px;"><option value="पुरुष">पुरुष</option><option value="महिला">स्त्री / महिला</option><option value="तृतीय लिंग">तृतीय लिंग</option></select></div>
+                            <div><label style="font-weight:700;display:block;">जन्म तिथि (DOB)</label><input type="text" id="pf6_dob" class="custom-input" placeholder="DD/MM/YYYY" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">आयु (वर्ष)</label><input type="number" id="pf6_age" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">आधार नंबर</label><input type="text" id="pf6_aadhaar_number" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">मोबाइल</label><input type="text" id="pf6_mobile" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">ई-मेल</label><input type="email" id="pf6_email" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">विधानसभा</label><input type="text" id="pf6_assembly" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">भाग संख्या (Part No)</label><input type="text" id="pf6_part_no" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">मतदान केंद्र</label><input type="text" id="pf6_polling_station" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">मकान सं०</label><input type="text" id="pf6_house_no" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">गली / मोहल्ला</label><input type="text" id="pf6_street_locality" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">गाँव / शहर</label><input type="text" id="pf6_village_town" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">डाकघर</label><input type="text" id="pf6_post_office" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">तहसील</label><input type="text" id="pf6_tehsil" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">जिला</label><input type="text" id="pf6_district" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">राज्य</label><input type="text" id="pf6_state" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">पिन कोड</label><input type="text" id="pf6_pincode" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">जन्म स्थान (घोषणा)</label><input type="text" id="pf6_birth_place" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">निवास अवधि (मास/वर्ष से)</label><input type="text" id="pf6_residence_since" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">दिव्यांगता (वैकल्पिक)</label><input type="text" id="pf6_disability" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंधी का नाम</label><input type="text" id="pf6_anchor_name" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंधी से रिश्ता</label><input type="text" id="pf6_anchor_relation_label" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंधी भाग सं०</label><input type="text" id="pf6_anchor_part_no" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंधी क्र० सं०</label><input type="number" id="pf6_anchor_serial_no" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंधी मकान सं०</label><input type="text" id="pf6_anchor_house_no" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                            <div><label style="font-weight:700;display:block;">संबंधी EPIC सं०</label><input type="text" id="pf6_anchor_epic_no" class="custom-input" style="width:100%;padding:6px 8px;"></div>
+                        </div>
+                        <div style="margin-top:8px;">
+                            <button type="button" onclick="window.syncPortalForm6FromInputs(); window.switchPortalF6Tab('preview');" style="background:#1E3A8A; color:#fff; border:none; padding:7px 14px; border-radius:7px; font-weight:700; cursor:pointer; font-size:0.8rem;">
+                                👁️ अपडेटेड Kalam 4-पेज पूर्वावलोकन देखें
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="family-modal-footer" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <button type="button" onclick="window.closePortalForm6Modal()" class="btn-slip-close">← वापस / बंद करें</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="portalF6SaveBtn" onclick="window.submitPortalForm6Application()" style="display:none; background:linear-gradient(135deg,#16A34A,#15803D); color:#fff; border:none; padding:9px 18px; border-radius:8px; font-weight:800; cursor:pointer; font-size:0.88rem;">
+                        ✅ फॉर्म 6 सुरक्षित व जमा करें
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5️⃣ Logged-in User: My Submitted Form 6 Applications Modal -->
+    <div id="portalMyForm6ListModal" class="family-modal-overlay" style="display: none; z-index: 1255;">
+        <div class="family-modal-card" style="max-width: 780px; width: 95%;">
+            <div class="family-modal-header" style="background: linear-gradient(135deg, #1E3A8A, #1D4ED8);">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span style="font-size:1.3rem;">📋</span>
+                    <div>
+                        <h3 style="margin:0; font-size:1.02rem; font-weight:800; color:#FFFFFF;">मेरे जमा किए गए फॉर्म 6 आवेदन</h3>
+                        <div style="font-size:0.75rem; color:#DBEAFE;">एडमिन व ऑपरेटर पोर्टल पर A4 सरकारी पेरफोरमा में प्रिंट के लिए उपलब्ध</div>
+                    </div>
+                </div>
+                <button type="button" class="family-modal-close" onclick="document.getElementById('portalMyForm6ListModal').style.display='none'" aria-label="बंद करें">✕</button>
+            </div>
+            <div id="portalMyForm6ListBody" class="family-modal-body" style="padding:14px; max-height:74vh; overflow-y:auto;"></div>
+            <div class="family-modal-footer">
+                <button type="button" onclick="document.getElementById('portalMyForm6ListModal').style.display='none'" class="btn-slip-close">बंद करें</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Script -->
-    <script src="/js/search.js?v=7.2&t=20261127"></script>
+    <script src="/js/family_tree.js?v=1.3&t=20261128"></script>
+    <script src="/js/form6_shared.js?v=2.4&t=20261130_lamination"></script>
+    <script src="/js/search.js?v=8.2&t=20261130_noglare"></script>
 
 </body>
 </html>

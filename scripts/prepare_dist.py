@@ -105,23 +105,36 @@ def build_staging():
     if models_src.exists():
         copy_tree_filtered(models_src, DIST_DIR / "models")
 
-    # Cloudflared
+    # Cloudflared & Ngrok
     cf_src = BASE_DIR / "cloudflared.exe"
     if cf_src.exists():
         copy_file(cf_src, DIST_DIR / "cloudflared.exe")
+    ng_src = BASE_DIR / "ngrok.exe"
+    if ng_src.exists():
+        copy_file(ng_src, DIST_DIR / "ngrok.exe")
 
-    # 5. Copy Scripts & Icons
-    print("\n[5/6] 📜 स्क्रिप्ट्स व ऐप आइकन कॉपी किए जा रहे हैं...")
+    # 5. Copy Scripts, Version & Icons
+    print("\n[5/6] 📜 स्क्रिप्ट्स, वर्ज़न व ऐप आइकन कॉपी किए जा रहे हैं...")
     copy_tree_filtered(BASE_DIR / "scripts", DIST_DIR / "scripts")
 
-    # App icon
+    ver_src = BASE_DIR / "version.json"
+    if ver_src.exists():
+        copy_file(ver_src, DIST_DIR / "version.json")
+
     icon_src = BASE_DIR / "outputs" / "app_icon.ico"
     if icon_src.exists():
-        copy_file(icon_src, DIST_DIR / "outputs" / "app_icon.ico")
         copy_file(icon_src, DIST_DIR / "app_icon.ico")
 
-    # Ensure empty data/ uploads/ outputs/ directories exist
-    (DIST_DIR / "data").mkdir(exist_ok=True)
+    # Clean dev artifacts from dist_staging/backend if present (avoid shipping dev DB)
+    dev_db_in_backend = DIST_DIR / "backend" / "voters.db"
+    if dev_db_in_backend.exists():
+        dev_db_in_backend.unlink()
+
+    # Ensure completely fresh empty data/ uploads/ outputs/ directories exist on target PC
+    data_dst = DIST_DIR / "data"
+    if data_dst.exists():
+        shutil.rmtree(data_dst)
+    data_dst.mkdir(exist_ok=True)
     (DIST_DIR / "uploads").mkdir(exist_ok=True)
     (DIST_DIR / "outputs").mkdir(exist_ok=True)
     (DIST_DIR / "samples").mkdir(exist_ok=True)

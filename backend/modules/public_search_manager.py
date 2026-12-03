@@ -1204,6 +1204,7 @@ class PublicSearchManager:
         matched_list = []
         for r in (records or [])[:15]:
             matched_list.append({
+                "id": r.get("id"),
                 "serial_no": r.get("serial_no"),
                 "name": r.get("name", ""),
                 "relation_type": r.get("relation_type", "पिता"),
@@ -1260,6 +1261,106 @@ class PublicSearchManager:
             conn.close()
 
     @classmethod
+    def log_campaign_family_view(
+        cls,
+        token: str,
+        device_id: str,
+        short_code: str = "",
+        searcher_name: str = "",
+        searcher_mobile: str = "",
+        db_id: str = "default",
+        db_name: str = "",
+        assembly: str = "",
+        anchor_voter: Optional[Dict[str, Any]] = None,
+        same_part_count: int = 0,
+        cross_part_count: int = 0,
+        family_members: Optional[List[Dict[str, Any]]] = None,
+        ip: Optional[str] = None,
+        device_label: Optional[str] = None,
+    ):
+        """Logs when a searcher opens 'परिवार के सभी वोट दिखाओ' for any voter in the audit trail."""
+        anchor = anchor_voter or {}
+        anchor_name = (anchor.get("name") or "").strip()
+        anchor_rel = (anchor.get("relation_name") or "").strip()
+        anchor_part = str(anchor.get("part_no") or "").strip()
+        anchor_serial = anchor.get("serial_no")
+        anchor_house = str(anchor.get("house_no") or "").strip()
+        anchor_epic = (anchor.get("epic_no") or "").strip().upper()
+        total_fam = int(same_part_count or 0) + int(cross_part_count or 0)
+
+        query_summary = (
+            f"👨‍👩‍👧‍👦 परिवार देखा: {anchor_name or '--'} "
+            f"(भाग {anchor_part or '-'}, क्र० {anchor_serial or '-'}) • {total_fam} सदस्य"
+        )
+
+        snap_list: List[Dict[str, Any]] = []
+        seen_snap: set = set()
+        for src in ([anchor] + list(family_members or [])):
+            sid = src.get("id")
+            if sid and sid in seen_snap:
+                continue
+            if sid:
+                seen_snap.add(sid)
+            snap_list.append({
+                "id": sid,
+                "serial_no": src.get("serial_no"),
+                "name": src.get("name", ""),
+                "relation_type": src.get("relation_type", "पिता"),
+                "relation_name": src.get("relation_name", ""),
+                "epic_no": src.get("epic_no", ""),
+                "part_no": src.get("part_no", ""),
+                "house_no": src.get("house_no", ""),
+                "age": src.get("age"),
+                "gender": src.get("gender", ""),
+                "polling_station": src.get("polling_station", ""),
+                "is_anchor": (sid == anchor.get("id")) if sid else (len(snap_list) == 0),
+                "family_role": src.get("family_role", ""),
+            })
+            if len(snap_list) >= 15:
+                break
+
+        now_iso = datetime.now().isoformat()
+        conn = cls._get_audit_conn()
+        try:
+            conn.execute("""
+                INSERT INTO public_search_logs (
+                    token, device_id, short_code, searcher_name, searcher_mobile,
+                    db_id, db_name, assembly, query_name, query_relation_name,
+                    query_epic, query_part_no, query_house_no, query_gender,
+                    query_min_age, query_max_age, query_summary, total_matches,
+                    status, matched_voters_json, page_no, ip, device_label, searched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """, (
+                token,
+                (device_id or "").strip(),
+                short_code or "",
+                (searcher_name or "").strip(),
+                (searcher_mobile or "").strip(),
+                db_id or "default",
+                db_name or "",
+                assembly or anchor.get("assembly") or "",
+                anchor_name,
+                anchor_rel,
+                anchor_epic,
+                anchor_part,
+                anchor_house,
+                (anchor.get("gender") or "").strip(),
+                None,
+                None,
+                query_summary,
+                total_fam,
+                "family_view",
+                json.dumps(snap_list, ensure_ascii=False),
+                1,
+                ip or "",
+                device_label or "",
+                now_iso,
+            ))
+            conn.commit()
+        finally:
+            conn.close()
+
+    @classmethod
     def get_campaign_search_logs(
         cls,
         token: Optional[str] = None,
@@ -1286,6 +1387,7 @@ class PublicSearchManager:
                     COUNT(*) AS total_searches,
                     SUM(CASE WHEN status = 'found' THEN 1 ELSE 0 END) AS found_count,
                     SUM(CASE WHEN status = 'not_found' THEN 1 ELSE 0 END) AS not_found_count,
+                    SUM(CASE WHEN status = 'family_view' THEN 1 ELSE 0 END) AS family_views_count,
                     COUNT(DISTINCT COALESCE(NULLIF(searcher_mobile, ''), device_id)) AS unique_searchers
                 FROM public_search_logs
                 WHERE {base_token_sql};
@@ -1295,12 +1397,13 @@ class PublicSearchManager:
                 "total_searches": int(srow["total_searches"] or 0),
                 "found_count": int(srow["found_count"] or 0),
                 "not_found_count": int(srow["not_found_count"] or 0),
+                "family_views_count": int(srow["family_views_count"] or 0),
                 "unique_searchers": int(srow["unique_searchers"] or 0)
             }
 
             where_clauses = [] if is_all_tokens else ["token = ?"]
             params: List[Any] = [] if is_all_tokens else [target_token]
-            if status in ("found", "not_found"):
+            if status in ("found", "not_found", "family_view"):
                 where_clauses.append("status = ?")
                 params.append(status)
 
@@ -1396,11 +1499,12 @@ class PublicSearchManager:
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
         for idx, item in enumerate(logs, start=1):
+            st = item.get("status")
             matched_txt = " ; ".join([
                 f"{mv.get('name', '')} ({mv.get('relation_type', 'पिता')}: {mv.get('relation_name', '')}, EPIC: {mv.get('epic_no', '')}, भाग: {mv.get('part_no', '')}, क्र०: {mv.get('serial_no', '')})"
                 for mv in item.get("matched_voters", [])
-            ]) if item.get("status") == "found" else "❌ सूची में नहीं मिला"
-            status_hi = "✅ मिला" if item.get("status") == "found" else "❌ नहीं मिला"
+            ]) if st in ("found", "family_view") else "❌ सूची में नहीं मिला"
+            status_hi = "👨‍👩‍👧‍👦 परिवार देखा" if st == "family_view" else ("✅ मिला" if st == "found" else "❌ नहीं मिला")
             ts_str = (item.get("searched_at") or "").replace("T", " ")[:19]
             ws1.append([
                 idx, ts_str, item.get("short_code", ""), item.get("searcher_name", "") or "—",

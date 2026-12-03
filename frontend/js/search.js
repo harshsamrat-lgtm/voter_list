@@ -105,6 +105,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     setupAuthEventListeners();
     setupEventListeners();
 
+    // Enforce license feature capability on Search Portal (e.g., hide Panchayat link if restricted)
+    try {
+        const licRes = await fetch('/api/license/status', { cache: 'no-store' });
+        if (licRes.ok) {
+            const licData = await licRes.json();
+            window.SearchLicenseCaps = licData;
+            const disabled = Array.isArray(licData.disabled_features) ? licData.disabled_features : [];
+            if (disabled.includes('panchayat_comparison')) {
+                const pNav = document.getElementById('panchayatSearchNavBtn');
+                if (pNav) pNav.style.display = 'none';
+            }
+        }
+    } catch (e) { /* Ignore license status network failure */ }
+
     // Check for Public QR Search Token first (allows searching without login!)
     const urlParams = new URLSearchParams(window.location.search);
     const publicToken = urlParams.get('token');
@@ -190,6 +204,8 @@ async function initPublicSearch(token) {
         if (adminAction) adminAction.style.display = 'none';
         const panchayatBtn = document.getElementById('panchayatSearchNavBtn');
         if (panchayatBtn) panchayatBtn.style.display = 'none';
+        const myForm6Btn = document.getElementById('myForm6NavBtn');
+        if (myForm6Btn) myForm6Btn.style.display = 'none';
 
         // Special Campaign QR: Hide universal textbox (logged-in only), keep Detailed Filter panel open
         if (elements.mainSearchBarContainer) elements.mainSearchBarContainer.style.display = 'none';
@@ -516,6 +532,10 @@ function applyAuthState(user) {
                 adminLinkBtn.title = isAdmin ? 'एडमिन PDF कनवर्टर व डेटाबेस' : 'डाटा ऑपरेटर कनवर्टर व संपादन पोर्टल';
             }
         }
+        const myForm6Btn = document.getElementById('myForm6NavBtn');
+        if (myForm6Btn) {
+            myForm6Btn.style.display = state.publicToken ? 'none' : 'inline-flex';
+        }
 
         fetchStats();
     } else {
@@ -530,6 +550,10 @@ function applyAuthState(user) {
         }
         if (adminAction) {
             adminAction.style.display = 'none';
+        }
+        const myForm6Btn = document.getElementById('myForm6NavBtn');
+        if (myForm6Btn) {
+            myForm6Btn.style.display = 'none';
         }
 
         const gateErr = document.getElementById('gateLoginError');
@@ -1264,6 +1288,7 @@ window.openFamilyModal = async function (voterId) {
     const body = document.getElementById('familyModalBody');
     const titleEl = document.getElementById('familyModalTitle');
     if (!modal || !body) return;
+    if (window.resetFamilyTreeRotation) window.resetFamilyTreeRotation();
 
     if (titleEl) {
         titleEl.innerText = state.publicToken
@@ -1304,6 +1329,7 @@ window.openFamilyModal = async function (voterId) {
 };
 
 window.closeFamilyModal = function () {
+    if (window.resetFamilyTreeRotation) window.resetFamilyTreeRotation();
     const modal = document.getElementById('familyVotesModal');
     if (modal) modal.style.display = 'none';
     document.body.style.overflow = '';
@@ -1320,7 +1346,7 @@ function _renderFamilyMemberCard(m, canChain) {
     const toggleHtml = !m.is_anchor
         ? `
             <label class="family-exclude-toggle" title="गलत मतदाता जुड़ा हो तो बंद करके परिवार से अलग करें">
-                <input type="checkbox" checked onchange="window.toggleFamilyMemberExclusion(${m.id}, '${scopeStr}', '${reasonStr}', !this.checked, this)">
+                <input type="checkbox" checked data-voter-id="${Number(m.id)}" data-scope="${scopeStr}" data-reason="${reasonStr}" onchange="window.toggleFamilyMemberExclusionFromEl(this)">
                 <span class="family-toggle-track"></span>
                 <span>परिवार में है</span>
             </label>
@@ -1433,7 +1459,7 @@ function renderFamilyModalBody(data) {
                     </div>
                 </div>
                 <label class="family-exclude-toggle" title="गलती से हटा दिया हो तो पुनः परिवार में जोड़ें">
-                    <input type="checkbox" onchange="window.toggleFamilyMemberExclusion(${m.id}, '', '', !this.checked, this)">
+                    <input type="checkbox" data-voter-id="${Number(m.id)}" data-scope="" data-reason="" onchange="window.toggleFamilyMemberExclusionFromEl(this)">
                     <span class="family-toggle-track"></span>
                     <span>वापस जोड़ें</span>
                 </label>
@@ -1454,11 +1480,57 @@ function renderFamilyModalBody(data) {
         ? '🔍 विशेष अभियान पोर्टल पर पुनः खोजें →'
         : '🔍 मतदाता खोज पोर्टल पर पुनः खोजें →';
 
+    const addMemberPanelHtml = `
+        <div class="family-add-panel">
+            <div style="font-weight:800; color:#166534; font-size:0.9rem; margin-bottom:4px;">
+                ➕ कोई पारिवारिक सदस्य छूट गया है? सुरक्षित रूप से परिवार में जोड़ें
+            </div>
+            <div style="font-size:0.78rem; color:#14532d; line-height:1.45; margin-bottom:10px;">
+                नाम व पिता/पति का नाम लिखकर खोजें। यदि <strong>पिता/पति का नाम खाली</strong> छोड़ेंगे, तो सिस्टम चुने गए <strong>रिश्ते व आयु</strong> के आधार पर परिवार के अन्य सदस्यों के प्रथम नाम से एक-एक करके खोजेगा — और <strong>लोकल AI</strong> भविष्य के लिए स्वतः प्रशिक्षित होगा।
+            </div>
+            <div class="family-add-search-grid">
+                <input type="text" id="portalFamilyAddNameInput" placeholder="मतदाता का नाम (जैसे: राहुल / सीता) *" onkeydown="if(event.key==='Enter'){event.preventDefault();window.searchPortalFamilyCandidates();}">
+                <input type="text" id="portalFamilyAddRelInput" placeholder="पिता / पति का नाम (खाली = स्वतः खोज)" onkeydown="if(event.key==='Enter'){event.preventDefault();window.searchPortalFamilyCandidates();}">
+                <select id="portalFamilyAddHintSelect">
+                    <option value="">रिश्ता: स्वतः (आयु/नाम अनुसार)</option>
+                    <option value="पति-पत्नी">पति / पत्नी</option>
+                    <option value="पुत्र / पुत्री">पुत्र / पुत्री</option>
+                    <option value="पुत्रवधू">पुत्रवधू</option>
+                    <option value="पिता / माता">पिता / माता</option>
+                    <option value="भाई / बहन">भाई / बहन</option>
+                    <option value="परिजन">अन्य परिजन</option>
+                </select>
+                <button type="button" class="family-add-search-btn" onclick="window.searchPortalFamilyCandidates()">
+                    🔍 छूटा सदस्य खोजें
+                </button>
+            </div>
+            <div id="portalFamilyAddResults" style="margin-top:10px;"></div>
+        </div>
+    `;
+
+    const portalForm6CardHtml = !state.publicToken ? `
+        <div style="background:linear-gradient(135deg,#ECFDF5,#F0FDF4); border:1.5px solid #34D399; border-radius:12px; padding:12px 14px; margin-top:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div style="flex:1; min-width:220px;">
+                <div style="font-weight:800; color:#065F46; font-size:0.9rem; margin-bottom:2px;">
+                    🪪 सदस्य वोटर लिस्ट में नहीं मिला? आधार कार्ड से फॉर्म 6 भरें
+                </div>
+                <div style="font-size:0.77rem; color:#047857; line-height:1.45;">
+                    आधार कार्ड के आगे व पीछे दोनों तरफ के फोटो खींचें — <strong>स्मार्ट आधार स्कैन</strong> व परिवार की भाग/क्रम संख्या से फॉर्म 6 अपने-आप <strong>हैंडराइटिंग</strong> में भर जाएगा और एडमिन/ऑपरेटर A4 प्रिंट निकाल सकेंगे।
+                </div>
+            </div>
+            <button type="button" onclick="window.openPortalForm6Modal()" style="background:linear-gradient(135deg,#047857,#065F46); color:#fff; border:none; padding:9px 15px; border-radius:9px; font-weight:800; font-size:0.83rem; cursor:pointer; box-shadow:0 3px 10px rgba(4,120,87,0.22); white-space:nowrap;">
+                📷 आधार से फॉर्म 6 भरें
+            </button>
+        </div>
+    ` : '';
+
     const missingSearchHtml = `
+        ${addMemberPanelHtml}
+        ${portalForm6CardHtml}
         <div class="family-missing-search-box">
             <div style="flex:1; min-width:220px;">
                 <div style="font-weight:800; color:#9A3412; font-size:0.88rem; margin-bottom:3px;">
-                    🔎 कोई पारिवारिक सदस्य छूट गया है?
+                    🔎 ${state.publicToken ? 'कोई पारिवारिक सदस्य छूट गया है?' : 'पूरी मतदाता सूची में अलग से खोजें'}
                 </div>
                 <div style="font-size:0.79rem; color:#78350F; line-height:1.45;">
                     यदि परिवार का कोई सदस्य किसी भी प्रकार से इस सूची में नहीं आया है, तो कृपया उसे नाम व पिता/पति के प्रथम नाम से पुनः खोजें।
@@ -1470,8 +1542,79 @@ function renderFamilyModalBody(data) {
         </div>
     `;
 
-    body.innerHTML = summaryHtml + feedbackPromptHtml + sameSectionHtml + crossSectionHtml + excludedHtml + missingSearchHtml;
+    const curUser = (window.VoterAuth && typeof window.VoterAuth.getUser === 'function') ? window.VoterAuth.getUser() : null;
+    const isAdminViewer = Boolean(
+        !state.publicToken && curUser &&
+        (String(curUser.role || '').toLowerCase() === 'admin' || String(curUser.role || '').toLowerCase() === 'superadmin' || curUser.is_superadmin)
+    );
+    const hasTree = Boolean(!state.publicToken && (isAdminViewer || data.family_tree) && data.family_tree && window.VoterFamilyTree);
+    const tabsHtml = hasTree
+        ? `
+            <div class="ft-view-tabs">
+                <button type="button" class="ft-tab-btn active" id="portalFtBtnList" onclick="window.switchPortalFamilyTab('list')">
+                    📋 सूची दृश्य (List View)
+                </button>
+                <button type="button" class="ft-tab-btn" id="portalFtBtnTree" onclick="window.switchPortalFamilyTab('tree')">
+                    🌳 परिवार ट्री (चित्र व तालिका)
+                </button>
+            </div>
+          `
+        : '';
+
+    const treePanelHtml = hasTree
+        ? `
+            <div id="portalFamilyTreePanel" class="ft-printable-area" style="display: none;">
+                ${window.VoterFamilyTree.renderAdminFamilyTreeHtml(data, {
+                    onFamilyClick: 'openFamilyModal',
+                    onSlipClick: 'window.openPortalTreeSlip',
+                    onExcludeToggle: 'window.toggleFamilyMemberExclusionFromEl'
+                })}
+            </div>
+          `
+        : '';
+
+    body.innerHTML = summaryHtml + tabsHtml +
+        `<div id="portalFamilyListPanel">${feedbackPromptHtml + sameSectionHtml + crossSectionHtml + excludedHtml + missingSearchHtml}</div>` +
+        treePanelHtml;
 }
+
+window.openPortalTreeSlip = function (voterId) {
+    closeFamilyModal();
+    openSlipModal(voterId);
+};
+
+window.switchPortalFamilyTab = function (mode) {
+    const listPanel = document.getElementById('portalFamilyListPanel');
+    const treePanel = document.getElementById('portalFamilyTreePanel');
+    const btnList = document.getElementById('portalFtBtnList');
+    const btnTree = document.getElementById('portalFtBtnTree');
+    if (mode === 'tree' && treePanel) {
+        if (listPanel) listPanel.style.display = 'none';
+        treePanel.style.display = 'block';
+        if (btnList) btnList.classList.remove('active');
+        if (btnTree) btnTree.classList.add('active');
+        if (window.autoRotateFamilyTreeOnMobile) window.autoRotateFamilyTreeOnMobile(treePanel);
+    } else {
+        if (window.resetFamilyTreeRotation) window.resetFamilyTreeRotation();
+        if (listPanel) listPanel.style.display = 'block';
+        if (treePanel) treePanel.style.display = 'none';
+        if (btnList) btnList.classList.add('active');
+        if (btnTree) btnTree.classList.remove('active');
+    }
+};
+
+window.toggleFamilyMemberExclusionFromEl = function (checkboxEl) {
+    if (!checkboxEl) return;
+    const vid = Number(checkboxEl.dataset.voterId || 0);
+    if (!vid) return;
+    return window.toggleFamilyMemberExclusion(
+        vid,
+        checkboxEl.dataset.scope || '',
+        checkboxEl.dataset.reason || '',
+        !checkboxEl.checked,
+        checkboxEl
+    );
+};
 
 window.toggleFamilyMemberExclusion = async function (targetVoterId, scope, reason, isExcluded, checkboxEl) {
     const data = state.currentFamilyData;
@@ -1520,9 +1663,9 @@ window.toggleFamilyMemberExclusion = async function (targetVoterId, scope, reaso
         if (bodyEl) bodyEl.scrollTop = prevScroll;
 
         showToast(
-            isExcluded
+            resJson.ai_insight || (isExcluded
                 ? 'मतदाता को परिवार से अलग कर दिया गया — भविष्य की खोजों के लिए सिस्टम ने इसे याद कर लिया है।'
-                : 'मतदाता को पुनः परिवार सूची में जोड़ दिया गया।',
+                : 'मतदाता को पुनः परिवार सूची में जोड़ दिया गया।'),
             'success'
         );
     } catch (err) {
@@ -1531,6 +1674,161 @@ window.toggleFamilyMemberExclusion = async function (targetVoterId, scope, reaso
             checkboxEl.disabled = false;
         }
         showToast(err.message, 'error');
+    }
+};
+
+window.searchPortalFamilyCandidates = async function () {
+    const data = state.currentFamilyData;
+    if (!data || !data.anchor_voter) return;
+    const anchorId = data.anchor_voter.id;
+    const nameInp = document.getElementById('portalFamilyAddNameInput');
+    const relInp = document.getElementById('portalFamilyAddRelInput');
+    const hintSel = document.getElementById('portalFamilyAddHintSelect');
+    const out = document.getElementById('portalFamilyAddResults');
+    if (!nameInp || !out) return;
+    const nameVal = (nameInp.value || '').trim();
+    const relVal = (relInp ? relInp.value : '').trim();
+    const hintVal = (hintSel ? hintSel.value : '').trim();
+    if (!nameVal && !relVal) {
+        showToast('कृपया कम से कम मतदाता का नाम या पिता/पति का नाम लिखें।', 'error');
+        nameInp.focus();
+        return;
+    }
+    out.innerHTML = `<div style="padding:10px; font-size:0.8rem; color:#166534; font-weight:700;">🔍 ${relVal ? 'नाम व पिता/पति से खोजा जा रहा है...' : 'परिवार के सदस्यों के प्रथम नाम व आयु/रिश्ते से एक-एक करके खोजा जा रहा है...'}</div>`;
+    try {
+        let resp;
+        if (state.publicToken) {
+            const params = new URLSearchParams({
+                token: state.publicToken,
+                device_id: getOrCreateDeviceId(),
+                voter_id: String(anchorId),
+                name: nameVal,
+                relation_name: relVal,
+                relation_hint: hintVal,
+                limit: '15'
+            });
+            resp = await fetch(`/api/public-search/family/candidates?${params.toString()}`);
+        } else {
+            const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) ? window.VoterAuth.authFetch : fetch;
+            const params = new URLSearchParams({ name: nameVal, relation_name: relVal, relation_hint: hintVal, limit: '15' });
+            resp = await fetchFn(`/api/database/voter/${encodeURIComponent(anchorId)}/family/candidates?${params.toString()}`);
+        }
+        const resJson = await resp.json();
+        if (!resp.ok || !resJson.success) throw new Error(resJson.detail || resJson.error || 'खोज विफल रही।');
+        const list = resJson.candidates || [];
+        const probeNames = Array.isArray(resJson.searched_first_names) ? resJson.searched_first_names : [];
+        const probeBanner = (!relVal && probeNames.length)
+            ? `<div style="padding:7px 10px; margin-bottom:8px; background:#ECFDF5; border:1px solid #A7F3D0; border-radius:8px; font-size:0.75rem; color:#065F46;">🤖 पिता/पति का नाम खाली था — परिवार के प्रथम नामों (<strong>${escapeHtml(probeNames.join(', '))}</strong>) व आयु/रिश्ते से खोजा गया।</div>`
+            : '';
+        if (!list.length) {
+            const f6EmptyCta = !state.publicToken ? `
+                <div style="margin-top:8px;">
+                    <button type="button" onclick="window.openPortalForm6Modal()" style="background:linear-gradient(135deg,#047857,#065F46); color:#fff; border:none; padding:8px 14px; border-radius:8px; font-weight:800; font-size:0.8rem; cursor:pointer;">
+                        📷 सूची में नहीं मिला — आधार कार्ड (दोनों तरफ फोटो) से फॉर्म 6 भरें
+                    </button>
+                </div>
+            ` : '';
+            out.innerHTML = probeBanner + `<div style="padding:10px; background:#fff; border:1px dashed #86efac; border-radius:8px; font-size:0.8rem; color:#475569;">कोई नया पात्र मतदाता नहीं मिला (जो पहले से परिवार में न हो व समान विधानसभा/समुदाय का हो)।${f6EmptyCta}</div>`;
+            return;
+        }
+        const optHtml = (v) => `
+            <option value="">संबंध (स्वतः)</option>
+            <option value="पति-पत्नी" ${v === 'पति-पत्नी' ? 'selected' : ''}>पति / पत्नी</option>
+            <option value="पुत्र / पुत्री" ${v === 'पुत्र / पुत्री' ? 'selected' : ''}>पुत्र / पुत्री</option>
+            <option value="पुत्रवधू" ${v === 'पुत्रवधू' ? 'selected' : ''}>पुत्रवधू</option>
+            <option value="पिता / माता" ${v === 'पिता / माता' ? 'selected' : ''}>पिता / माता</option>
+            <option value="भाई / बहन" ${v === 'भाई / बहन' ? 'selected' : ''}>भाई / बहन</option>
+            <option value="परिजन" ${v === 'परिजन' ? 'selected' : ''}>अन्य परिजन</option>
+        `;
+        out.innerHTML = probeBanner + list.map(c => `
+            <div class="family-add-candidate-card">
+                <div style="flex:1; min-width:200px;">
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span class="serial-badge-pill">क्र० ${escapeHtml(String(c.serial_no || '--'))}</span>
+                        <strong style="font-size:0.88rem; color:#0F172A;">${escapeHtml(c.name)}</strong>
+                        <span style="background:#DCFCE7; color:#166534; padding:1px 6px; border-radius:999px; font-size:0.69rem; font-weight:700;">${escapeHtml(c.scope_label || '')}</span>
+                    </div>
+                    <div style="font-size:0.76rem; color:#334155; margin-top:3px;">
+                        ${escapeHtml(c.relation_type || 'पिता')}: <strong>${escapeHtml(c.relation_name || '--')}</strong> • ${c.age ? `${escapeHtml(String(c.age))} वर्ष` : '--'} • भाग <strong>${escapeHtml(String(c.part_no || '--'))}</strong> • मकान <strong>${escapeHtml(c.house_no || '--')}</strong> • EPIC: <span style="font-family:monospace;">${escapeHtml(c.epic_no || '--')}</span>
+                    </div>
+                    ${c.match_hint ? `<div style="font-size:0.72rem; color:#047857; font-weight:700; margin-top:2px;">${escapeHtml(c.match_hint)}</div>` : ''}
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <select id="portalAddRel_${c.id}" style="padding:5px 7px; border:1px solid #CBD5E1; border-radius:6px; font-size:0.75rem; background:#F8FAFC;">
+                        ${optHtml(hintVal)}
+                    </select>
+                    <button type="button" class="family-add-confirm-btn" onclick="window.addPortalFamilyMember(${c.id}, this)">
+                        ➕ परिवार में जोड़ें
+                    </button>
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        out.innerHTML = `<div style="padding:9px; color:#DC2626; font-size:0.8rem; font-weight:700;">⚠️ ${escapeHtml(err.message)}</div>`;
+    }
+};
+
+window.addPortalFamilyMember = async function (targetVoterId, btnEl) {
+    const data = state.currentFamilyData;
+    if (!data || !data.anchor_voter) return;
+    const anchorId = data.anchor_voter.id;
+    const relSel = document.getElementById(`portalAddRel_${targetVoterId}`);
+    const relationHint = relSel ? relSel.value : '';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'जोड़ा जा रहा है...';
+    }
+    try {
+        let resp;
+        if (state.publicToken) {
+            resp = await fetch('/api/public-search/family/add', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    token: state.publicToken,
+                    device_id: getOrCreateDeviceId(),
+                    anchor_voter_id: anchorId,
+                    target_voter_id: targetVoterId,
+                    relation_hint: relationHint
+                })
+            });
+        } else {
+            const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) ? window.VoterAuth.authFetch : fetch;
+            resp = await fetchFn(`/api/database/voter/${encodeURIComponent(anchorId)}/family/add`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    target_voter_id: targetVoterId,
+                    relation_hint: relationHint
+                })
+            });
+        }
+        const resJson = await resp.json();
+        if (!resp.ok || !resJson.success) throw new Error(resJson.detail || resJson.error || 'सदस्य जोड़ा नहीं जा सका।');
+
+        const prevScroll = document.getElementById('familyModalBody')?.scrollTop || 0;
+        await window.openFamilyModal(anchorId);
+        const bodyEl = document.getElementById('familyModalBody');
+        if (bodyEl) bodyEl.scrollTop = prevScroll;
+        showToast(resJson.ai_insight || 'सदस्य को परिवार में जोड़ दिया गया और लोकल AI प्रशिक्षित हुआ!', 'success');
+    } catch (err) {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = '➕ परिवार में जोड़ें';
+        }
+        showToast(err.message, 'error');
+    }
+};
+
+window.togglePortalFamilyMaximize = function () {
+    const modal = document.getElementById('familyVotesModal');
+    const btn = document.getElementById('portalFamilyMaxBtn');
+    if (!modal) return;
+    const isMax = modal.classList.toggle('is-maximized');
+    if (btn) {
+        btn.textContent = isMax ? '🗗' : '⛶';
+        btn.title = isMax ? 'सामान्य आकार (Restore)' : 'बड़ी स्क्रीन पर देखें (Maximize)';
+        btn.setAttribute('aria-label', btn.title);
     }
 };
 
@@ -1646,3 +1944,578 @@ function showToast(msg, type = "info") {
         toast.style.opacity = '0';
     }, 3500);
 }
+
+// =============================================================================
+// 🪪 LOGGED-IN USER: AADHAAR GOOGLE OCR -> HANDWRITTEN FORM 6 FLOW
+// =============================================================================
+const _portalF6State = {
+    frontBlob: null,
+    backBlob: null,
+    frontSize: 0,
+    backSize: 0,
+    frontPreviewUrl: '',
+    backPreviewUrl: '',
+    photoPreviewUrl: '',
+    tempToken: '',
+    ocrEngine: '',
+    editingAppId: null,
+    draft: null,
+};
+
+window.openPortalForm6Modal = function () {
+    if (state.publicToken) {
+        showToast('यह सुविधा केवल लॉगिन किए गए उपयोगकर्ताओं के लिए है।', 'error');
+        return;
+    }
+    const data = state.currentFamilyData;
+    const anchor = (data && data.anchor_voter) ? data.anchor_voter : {};
+    const modal = document.getElementById('portalForm6Modal');
+    if (!modal) return;
+
+    _portalF6State.frontBlob = null;
+    _portalF6State.backBlob = null;
+    _portalF6State.frontSize = 0;
+    _portalF6State.backSize = 0;
+    _portalF6State.frontPreviewUrl = '';
+    _portalF6State.backPreviewUrl = '';
+    _portalF6State.photoPreviewUrl = '';
+    _portalF6State.tempToken = '';
+    _portalF6State.ocrEngine = '';
+    _portalF6State.editingAppId = null;
+    _portalF6State.draft = null;
+
+    const capBox = document.getElementById('portalF6StepCapture');
+    if (capBox) capBox.style.display = 'block';
+
+    ['portalF6FrontCameraInput', 'portalF6FrontFileInput', 'portalF6BackCameraInput', 'portalF6BackFileInput', 'portalF6MobileInput'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    ['portalF6FrontPreview', 'portalF6BackPreview'].forEach(id => {
+        const img = document.getElementById(id);
+        if (img) { img.style.display = 'none'; img.src = ''; }
+    });
+    ['portalF6FrontRotateBtn', 'portalF6BackRotateBtn'].forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn) btn.style.display = 'none';
+    });
+    const fSz = document.getElementById('portalF6FrontSize');
+    const bSz = document.getElementById('portalF6BackSize');
+    if (fSz) fSz.textContent = 'फोटो खींचें या फ़ाइल चुनें / खींचकर छोड़ें';
+    if (bSz) bSz.textContent = 'फोटो खींचें या फ़ाइल चुनें / खींचकर छोड़ें';
+    const badge = document.getElementById('portalF6SizeBadge');
+    if (badge) {
+        badge.textContent = 'दोनों तरफ के फोटो का कुल आकार: 0 KB (अधिकतम सीमा: 2048 KB / 2 MB) • 🔄 अपने-आप रोटेट (Auto-Rotate) सक्रिय';
+        badge.style.background = '#F1F5F9';
+        badge.style.color = '#334155';
+    }
+
+    const stepRev = document.getElementById('portalF6StepReview');
+    if (stepRev) stepRev.style.display = 'none';
+    const saveBtn = document.getElementById('portalF6SaveBtn');
+    if (saveBtn) {
+        saveBtn.style.display = 'none';
+        saveBtn.textContent = '✅ फॉर्म 6 सुरक्षित व जमा करें';
+    }
+
+    const banner = document.getElementById('portalF6AnchorBanner');
+    if (banner) {
+        banner.innerHTML = anchor.id
+            ? `👨‍👩‍👧‍👦 <strong>परिवार संबंधी संदर्भ:</strong> ${escapeHtml(anchor.name || '--')} • <strong>भाग संख्या:</strong> ${escapeHtml(String(anchor.part_no || '--'))} • <strong>क्रम संख्या:</strong> ${escapeHtml(String(anchor.serial_no || '--'))} • <strong>मकान:</strong> ${escapeHtml(anchor.house_no || '--')} • <strong>विधानसभा:</strong> ${escapeHtml(anchor.assembly || '--')}`
+            : 'ℹ️ आप नया फॉर्म 6 आवेदन भर रहे हैं।';
+    }
+
+    modal.style.display = 'flex';
+    if (window.VoterForm6) {
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        window.VoterForm6.ensureForm6HandwritingFont(fetchFn);
+    }
+};
+
+window.closePortalForm6Modal = function () {
+    const modal = document.getElementById('portalForm6Modal');
+    if (modal) modal.style.display = 'none';
+};
+
+function _updatePortalF6SizeUI(side, sizeBytes, previewUrl) {
+    const szEl = document.getElementById(side === 'front' ? 'portalF6FrontSize' : 'portalF6BackSize');
+    const prevEl = document.getElementById(side === 'front' ? 'portalF6FrontPreview' : 'portalF6BackPreview');
+    const rotBtn = document.getElementById(side === 'front' ? 'portalF6FrontRotateBtn' : 'portalF6BackRotateBtn');
+    if (szEl) szEl.textContent = `आकार: ${window.VoterForm6.formatBytesLabel(sizeBytes)} ✅`;
+    if (prevEl && previewUrl) {
+        prevEl.src = previewUrl;
+        prevEl.style.display = 'block';
+    }
+    if (rotBtn) rotBtn.style.display = 'inline-block';
+
+    const total = (_portalF6State.frontSize || 0) + (_portalF6State.backSize || 0);
+    const badge = document.getElementById('portalF6SizeBadge');
+    if (badge) {
+        const ok = total <= 2 * 1024 * 1024;
+        badge.textContent = `दोनों तरफ के फोटो का कुल आकार: ${window.VoterForm6.formatBytesLabel(total)} / 2.00 MB सीमा ${ok ? '✅ (सुरक्षित)' : '⚠️ (अधिक है)'} • 🔄 Auto-Rotate सक्रिय`;
+        badge.style.background = ok ? '#ECFDF5' : '#FEF2F2';
+        badge.style.color = ok ? '#065F46' : '#B91C1C';
+    }
+}
+
+async function _processPortalAadhaarFile(side, file) {
+    if (!file || !window.VoterForm6) return;
+    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|bmp|heic)$/i.test(file.name || '')) {
+        showToast('कृपया केवल मान्य इमेज फ़ाइल (JPG/PNG/WEBP) चुनें।', 'error');
+        return;
+    }
+    const szEl = document.getElementById(side === 'front' ? 'portalF6FrontSize' : 'portalF6BackSize');
+    if (szEl) szEl.textContent = 'संपीड़न व ओरिएंटेशन जाँच हो रही है...';
+
+    // Dynamic target per side so Front + Back strictly stays <= 1.85 MB (< 2 MB)
+    const otherSz = side === 'front' ? (_portalF6State.backSize || 0) : (_portalF6State.frontSize || 0);
+    const targetBytes = Math.min(880 * 1024, Math.max(420 * 1024, 1850 * 1024 - otherSz));
+
+    try {
+        const res = await window.VoterForm6.compressAadhaarPhoto(file, targetBytes, 0);
+        _portalF6State.tempToken = ''; // Reset previous OCR temp token on new photo
+        if (side === 'front') {
+            _portalF6State.frontBlob = res.blob;
+            _portalF6State.frontSize = res.size;
+            _portalF6State.frontPreviewUrl = res.previewUrl;
+        } else {
+            _portalF6State.backBlob = res.blob;
+            _portalF6State.backSize = res.size;
+            _portalF6State.backPreviewUrl = res.previewUrl;
+        }
+        _updatePortalF6SizeUI(side, res.size, res.previewUrl);
+    } catch (err) {
+        if (szEl) szEl.textContent = 'फोटो त्रुटि';
+        showToast(err.message || 'फोटो लोड नहीं हो सका।', 'error');
+    }
+}
+
+window.handlePortalAadhaarFile = async function (side, inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    await _processPortalAadhaarFile(side, file);
+};
+
+window.handlePortalAadhaarDrop = async function (event, side, boxEl) {
+    event.preventDefault();
+    if (boxEl) boxEl.style.background = '#F8FAFC';
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    await _processPortalAadhaarFile(side, file);
+};
+
+window.rotatePortalAadhaarSide = async function (side) {
+    if (!window.VoterForm6) return;
+    try {
+        if (_portalF6State.editingAppId) {
+            const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+            const resp = await fetchFn(`/api/form6/applications/${_portalF6State.editingAppId}/rotate/${side}?degrees=90`, { method: 'POST' });
+            const rj = await resp.json();
+            if (!resp.ok || !rj.success) throw new Error(rj.detail || 'रोटेट विफल');
+            const app = rj.application;
+            const freshUrl = (side === 'front' ? app.front_image_url : app.back_image_url) + `?t=${Date.now()}`;
+            const dUrl = await window.VoterForm6.fetchImageAsDataUrl(freshUrl, fetchFn);
+            if (side === 'front') _portalF6State.frontPreviewUrl = dUrl || _portalF6State.frontPreviewUrl;
+            else _portalF6State.backPreviewUrl = dUrl || _portalF6State.backPreviewUrl;
+            await renderPortalForm6Preview();
+            showToast(`✅ फोटो 90° घुमाया गया (कुल साइज: ${window.VoterForm6.formatBytesLabel(app.total_image_size)})`, 'success');
+            return;
+        }
+        const blob = side === 'front' ? _portalF6State.frontBlob : _portalF6State.backBlob;
+        if (!blob) return;
+        if (_portalF6State.tempToken) {
+            const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+            const resp = await fetchFn(`/api/form6/rotate-temp/${encodeURIComponent(_portalF6State.tempToken)}/${side}?degrees=90`, { method: 'POST' });
+            const rj = await resp.json();
+            if (!resp.ok || !rj.success) throw new Error(rj.detail || 'रोटेट विफल');
+            const newUrl = side === 'front' ? rj.front_image_url : rj.back_image_url;
+            const dUrl = await window.VoterForm6.fetchImageAsDataUrl(newUrl, fetchFn);
+            if (side === 'front') {
+                _portalF6State.frontSize = rj.front_image_size;
+                _portalF6State.frontPreviewUrl = dUrl || _portalF6State.frontPreviewUrl;
+                _updatePortalF6SizeUI('front', _portalF6State.frontSize, _portalF6State.frontPreviewUrl);
+            } else {
+                _portalF6State.backSize = rj.back_image_size;
+                _portalF6State.backPreviewUrl = dUrl || _portalF6State.backPreviewUrl;
+                _updatePortalF6SizeUI('back', _portalF6State.backSize, _portalF6State.backPreviewUrl);
+            }
+            if (_portalF6State.draft) {
+                await renderPortalForm6Preview();
+            }
+            return;
+        }
+        const otherSz = side === 'front' ? (_portalF6State.backSize || 0) : (_portalF6State.frontSize || 0);
+        const targetBytes = Math.min(880 * 1024, Math.max(420 * 1024, 1850 * 1024 - otherSz));
+        const res = await window.VoterForm6.compressAadhaarPhoto(blob, targetBytes, 90);
+        if (side === 'front') {
+            _portalF6State.frontBlob = res.blob;
+            _portalF6State.frontSize = res.size;
+            _portalF6State.frontPreviewUrl = res.previewUrl;
+        } else {
+            _portalF6State.backBlob = res.blob;
+            _portalF6State.backSize = res.size;
+            _portalF6State.backPreviewUrl = res.previewUrl;
+        }
+        _updatePortalF6SizeUI(side, res.size, res.previewUrl);
+        if (_portalF6State.draft) {
+            await renderPortalForm6Preview();
+        }
+    } catch (err) {
+        showToast(err.message || 'फोटो घुमाने में त्रुटि।', 'error');
+    }
+};
+
+window.runPortalAadhaarGoogleOcr = async function () {
+    if (!_portalF6State.frontBlob || !_portalF6State.backBlob) {
+        showToast('कृपया आधार कार्ड के आगे और पीछे दोनों तरफ के फोटो खींचें या अपलोड करें।', 'error');
+        return;
+    }
+    const btn = document.getElementById('portalF6ScanBtn');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ आधार स्कैन, अतिरिक्त स्थान कटिंग व फॉर्म 6 भरना जारी...';
+    }
+    try {
+        const anchor = (state.currentFamilyData && state.currentFamilyData.anchor_voter) || {};
+        const relToAnchor = (document.getElementById('portalF6RelToAnchor')?.value || '').trim();
+        const manualMobile = (document.getElementById('portalF6MobileInput')?.value || '').replace(/\D/g, '').slice(-10);
+
+        const fd = new FormData();
+        fd.append('front_image', _portalF6State.frontBlob, 'aadhaar_front.jpg');
+        fd.append('back_image', _portalF6State.backBlob, 'aadhaar_back.jpg');
+        if (anchor.id) fd.append('anchor_voter_id', String(anchor.id));
+        if (relToAnchor) fd.append('relation_to_anchor', relToAnchor);
+
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        const resp = await fetchFn('/api/form6/ocr-aadhaar', { method: 'POST', body: fd });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+            throw new Error(data.detail || 'आधार स्कैन विफल रहा।');
+        }
+
+        _portalF6State.tempToken = data.temp_token || '';
+        _portalF6State.ocrEngine = data.ocr_engine || '';
+        _portalF6State.draft = data.draft || {};
+        if (manualMobile && !_portalF6State.draft.mobile) {
+            _portalF6State.draft.mobile = manualMobile;
+        }
+        _portalF6State.draft.front_image_size = data.front_image_size;
+        _portalF6State.draft.back_image_size = data.back_image_size;
+        _portalF6State.draft.total_image_size = data.total_image_size;
+        _portalF6State.frontSize = data.front_image_size || _portalF6State.frontSize;
+        _portalF6State.backSize = data.back_image_size || _portalF6State.backSize;
+
+        // Refresh cropped, enhanced, & upright auto-rotated previews + extracted applicant photo from server
+        const fRot = Number(data.front_rotated_deg || 0);
+        const bRot = Number(data.back_rotated_deg || 0);
+        const shouldRefreshFront = Boolean(fRot || data.front_card_cropped || data.brightness_enhanced);
+        const shouldRefreshBack = Boolean(bRot || data.back_card_cropped || data.brightness_enhanced);
+        if (window.VoterForm6) {
+            const [fUrl, bUrl, pUrl] = await Promise.all([
+                shouldRefreshFront ? window.VoterForm6.fetchImageAsDataUrl(`${data.front_image_url}?t=${Date.now()}`, fetchFn) : Promise.resolve(''),
+                shouldRefreshBack ? window.VoterForm6.fetchImageAsDataUrl(`${data.back_image_url}?t=${Date.now()}`, fetchFn) : Promise.resolve(''),
+                data.photo_image_url ? window.VoterForm6.fetchImageAsDataUrl(`${data.photo_image_url}?t=${Date.now()}`, fetchFn) : Promise.resolve(''),
+            ]);
+            if (fUrl) {
+                _portalF6State.frontPreviewUrl = fUrl;
+                _updatePortalF6SizeUI('front', _portalF6State.frontSize, fUrl);
+            }
+            if (bUrl) {
+                _portalF6State.backPreviewUrl = bUrl;
+                _updatePortalF6SizeUI('back', _portalF6State.backSize, bUrl);
+            }
+            _portalF6State.photoPreviewUrl = pUrl || '';
+        }
+
+        const banner = document.getElementById('portalF6OcrStatusBanner');
+        if (banner) {
+            const szText = window.VoterForm6 ? window.VoterForm6.formatBytesLabel(data.total_image_size) : '';
+            const rotParts = [];
+            if (fRot) rotParts.push(`आगे ${fRot}°`);
+            if (bRot) rotParts.push(`पीछे ${bRot}°`);
+            const rotTxt = rotParts.length ? ` • 🔄 स्वतः सीधा किया गया (${rotParts.join(', ')})` : '';
+            const cropCount = (data.front_card_cropped ? 1 : 0) + (data.back_card_cropped ? 1 : 0);
+            const cropTxt = cropCount ? ' • ✂️ अतिरिक्त पृष्ठभूमि हटाई गई' : '';
+            const brightTxt = data.brightness_enhanced ? ' • ✨ रोशनी चमक/छाया साफ' : '';
+            const photoTxt = data.has_applicant_photo ? ' • 🪪 पासपोर्ट फोटो स्वतः लगा' : '';
+            banner.innerHTML = `✅ ${escapeHtml(data.ocr_note || 'आधार स्कैन पूर्ण')} • <strong>संपीड़ित साइज:</strong> ${escapeHtml(szText)} (2 MB से कम)${escapeHtml(rotTxt)}${escapeHtml(cropTxt)}${escapeHtml(brightTxt)}${escapeHtml(photoTxt)}`;
+        }
+
+        populatePortalForm6Inputs(_portalF6State.draft);
+        await renderPortalForm6Preview();
+
+        const revBox = document.getElementById('portalF6StepReview');
+        if (revBox) revBox.style.display = 'block';
+        const saveBtn = document.getElementById('portalF6SaveBtn');
+        if (saveBtn) saveBtn.style.display = 'inline-flex';
+        window.switchPortalF6Tab('preview');
+        revBox?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) {
+        showToast(err.message || 'आधार स्कैन विफल रहा।', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = '🔍 आधार कार्ड स्कैन कर फॉर्म 6 भरें';
+        }
+    }
+};
+
+const PORTAL_F6_KEYS = [
+    'applicant_name_hi', 'applicant_name_en', 'relation_type', 'relative_name_hi', 'relative_name_en',
+    'gender', 'dob', 'age', 'aadhaar_number', 'mobile', 'email',
+    'assembly', 'part_no', 'polling_station',
+    'house_no', 'street_locality', 'village_town', 'post_office', 'tehsil', 'district', 'state', 'pincode',
+    'birth_place', 'residence_since', 'disability',
+    'anchor_name', 'anchor_relation_label', 'anchor_part_no', 'anchor_serial_no', 'anchor_house_no', 'anchor_epic_no'
+];
+
+function populatePortalForm6Inputs(d) {
+    PORTAL_F6_KEYS.forEach(k => {
+        const el = document.getElementById(`pf6_${k}`);
+        if (el) el.value = (d[k] !== undefined && d[k] !== null) ? String(d[k]) : '';
+    });
+}
+
+window.syncPortalForm6FromInputs = async function () {
+    const d = _portalF6State.draft || {};
+    PORTAL_F6_KEYS.forEach(k => {
+        const el = document.getElementById(`pf6_${k}`);
+        if (el) {
+            d[k] = (k === 'age' || k === 'anchor_serial_no') ? (el.value ? Number(el.value) : null) : el.value.trim();
+        }
+    });
+    d.family_rel_part_no = d.anchor_part_no || d.part_no || '';
+    d.family_rel_serial_no = d.anchor_serial_no || null;
+    _portalF6State.draft = d;
+    await renderPortalForm6Preview();
+};
+
+window.changePortalF6Font = async function (fontId) {
+    if (!window.VoterForm6) return;
+    window.VoterForm6.setSelectedFontId(fontId);
+    const wrap = document.getElementById('portalF6ProformaPreviewWrap');
+    if (fontId === 'custom') {
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        await window.VoterForm6.ensureForm6HandwritingFont(fetchFn, 'custom');
+    }
+    if (wrap) {
+        window.VoterForm6.applyFontToContainer(wrap, fontId);
+    }
+};
+
+async function renderPortalForm6Preview() {
+    const wrap = document.getElementById('portalF6ProformaPreviewWrap');
+    if (!wrap || !window.VoterForm6 || !_portalF6State.draft) return;
+    const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+    const activeFontId = window.VoterForm6.getSelectedFontId();
+    const fSel = document.getElementById('portalF6FontSelect');
+    if (fSel) {
+        fSel.innerHTML = window.VoterForm6.renderFontSelectOptions(activeFontId);
+        fSel.value = activeFontId;
+    }
+    const [fontDataUrl, customFontDataUrl] = await Promise.all([
+        window.VoterForm6.ensureForm6HandwritingFont(fetchFn, 'kalam'),
+        window.VoterForm6.ensureForm6HandwritingFont(fetchFn, 'custom'),
+    ]);
+    wrap.innerHTML = `<style>${window.VoterForm6.getProformaStyles(fontDataUrl, { fontId: activeFontId, customFontDataUrl })}</style>` +
+        window.VoterForm6.renderForm6ProformaHtml(_portalF6State.draft, {
+            includeAadhaar: true,
+            frontSrc: _portalF6State.frontPreviewUrl,
+            backSrc: _portalF6State.backPreviewUrl,
+            photoSrc: _portalF6State.photoPreviewUrl,
+            fontId: activeFontId,
+        });
+}
+
+window.switchPortalF6Tab = function (mode) {
+    const prev = document.getElementById('portalF6ProformaPreviewWrap');
+    const edit = document.getElementById('portalF6EditWrap');
+    const bPrev = document.getElementById('portalF6TabPreviewBtn');
+    const bEdit = document.getElementById('portalF6TabEditBtn');
+    if (mode === 'edit') {
+        if (prev) prev.style.display = 'none';
+        if (edit) edit.style.display = 'block';
+        if (bPrev) { bPrev.style.background = '#fff'; bPrev.style.color = '#334155'; }
+        if (bEdit) { bEdit.style.background = '#1E3A8A'; bEdit.style.color = '#fff'; }
+    } else {
+        if (edit) edit.style.display = 'none';
+        if (prev) prev.style.display = 'block';
+        if (bPrev) { bPrev.style.background = '#1E3A8A'; bPrev.style.color = '#fff'; }
+        if (bEdit) { bEdit.style.background = '#fff'; bEdit.style.color = '#334155'; }
+    }
+};
+
+window.submitPortalForm6Application = async function () {
+    await window.syncPortalForm6FromInputs();
+    const d = _portalF6State.draft || {};
+    if (!d.applicant_name_hi) {
+        showToast('कृपया आवेदक का नाम भरें।', 'error');
+        window.switchPortalF6Tab('edit');
+        return;
+    }
+    const isEditing = Boolean(_portalF6State.editingAppId);
+    const btn = document.getElementById('portalF6SaveBtn');
+    if (btn) { btn.disabled = true; btn.textContent = isEditing ? 'अपडेट हो रहा है...' : 'सहेजा जा रहा है...'; }
+    try {
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        if (isEditing) {
+            const resp = await fetchFn(`/api/form6/applications/${_portalF6State.editingAppId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(d),
+            });
+            const res = await resp.json();
+            if (!resp.ok || !res.success) throw new Error(res.detail || 'फॉर्म 6 अपडेट नहीं हो सका');
+            showToast(`✅ फॉर्म 6 (${res.application.app_ref}) सफलतापूर्वक अपडेट हो गया!`, 'success');
+            window.closePortalForm6Modal();
+            if (document.getElementById('portalMyForm6ListModal')?.style.display === 'flex') {
+                window.openMyForm6ListModal();
+            }
+            return;
+        }
+
+        const payload = {
+            ...d,
+            temp_token: _portalF6State.tempToken,
+            ocr_engine: _portalF6State.ocrEngine,
+        };
+        if (!_portalF6State.tempToken) {
+            payload.front_image_base64 = _portalF6State.frontPreviewUrl;
+            payload.back_image_base64 = _portalF6State.backPreviewUrl;
+        }
+        const resp = await fetchFn('/api/form6/applications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const res = await resp.json();
+        if (!resp.ok || !res.success) throw new Error(res.detail || 'फॉर्म 6 सहेजने में त्रुटि');
+
+        showToast(`✅ फॉर्म 6 (${res.application.app_ref}) सफलतापूर्वक सहेजा गया! एडमिन व ऑपरेटर प्रिंट निकाल सकते हैं।`, 'success');
+        window.closePortalForm6Modal();
+    } catch (err) {
+        showToast(err.message || 'फॉर्म 6 जमा नहीं हो सका।', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = _portalF6State.editingAppId ? '💾 बदलाव सुरक्षित करें' : '✅ फॉर्म 6 सुरक्षित व जमा करें';
+        }
+    }
+};
+
+window.openPortalEditSavedForm6 = async function (appId) {
+    const modal = document.getElementById('portalForm6Modal');
+    if (!modal || !window.VoterForm6) return;
+    try {
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        const res = await fetchFn(`/api/form6/applications/${appId}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'फॉर्म 6 लोड विफल');
+        const app = data.application;
+
+        _portalF6State.editingAppId = app.id;
+        _portalF6State.tempToken = '';
+        _portalF6State.ocrEngine = app.ocr_engine || '';
+        _portalF6State.draft = { ...app };
+
+        const [fUrl, bUrl, pUrl] = await Promise.all([
+            window.VoterForm6.fetchImageAsDataUrl(app.front_image_url, fetchFn),
+            window.VoterForm6.fetchImageAsDataUrl(app.back_image_url, fetchFn),
+            window.VoterForm6.fetchImageAsDataUrl(app.photo_image_url, fetchFn),
+        ]);
+        _portalF6State.frontPreviewUrl = fUrl || '';
+        _portalF6State.backPreviewUrl = bUrl || '';
+        _portalF6State.photoPreviewUrl = pUrl || '';
+
+        const capBox = document.getElementById('portalF6StepCapture');
+        if (capBox) capBox.style.display = 'none';
+        const stepRev = document.getElementById('portalF6StepReview');
+        if (stepRev) stepRev.style.display = 'block';
+        const banner = document.getElementById('portalF6AnchorBanner');
+        if (banner) {
+            banner.innerHTML = `✏️ <strong>संपादन मोड (${escapeHtml(app.app_ref)}):</strong> संबंधी: ${escapeHtml(app.anchor_name || '--')} • भाग: ${escapeHtml(String(app.part_no || '--'))} • क्र०: ${escapeHtml(String(app.anchor_serial_no || '--'))}`;
+        }
+        const ocrBanner = document.getElementById('portalF6OcrStatusBanner');
+        if (ocrBanner) {
+            const szText = window.VoterForm6.formatBytesLabel(app.total_image_size || 0);
+            ocrBanner.innerHTML = `📝 आप अपने जमा किए गए फॉर्म 6 (${escapeHtml(app.app_ref)}) में विवरण सुधार सकते हैं • संपीड़ित साइज: ${escapeHtml(szText)}`;
+        }
+        const saveBtn = document.getElementById('portalF6SaveBtn');
+        if (saveBtn) {
+            saveBtn.style.display = 'inline-flex';
+            saveBtn.textContent = '💾 बदलाव सुरक्षित करें';
+        }
+
+        populatePortalForm6Inputs(_portalF6State.draft);
+        await renderPortalForm6Preview();
+        window.switchPortalF6Tab('edit');
+        modal.style.display = 'flex';
+    } catch (err) {
+        showToast(err.message || 'फॉर्म 6 एडिट खोलने में त्रुटि।', 'error');
+    }
+};
+
+window.openMyForm6ListModal = async function () {
+    const modal = document.getElementById('portalMyForm6ListModal');
+    const body = document.getElementById('portalMyForm6ListBody');
+    if (!modal || !body) return;
+    modal.style.display = 'flex';
+    body.innerHTML = '<div style="padding:24px; text-align:center; color:#64748B;">आवेदन लोड हो रहे हैं...</div>';
+    try {
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        const res = await fetchFn('/api/form6/applications');
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'सूची लोड नहीं हो सकी।');
+        const items = data.items || [];
+        if (!items.length) {
+            body.innerHTML = '<div style="padding:28px; text-align:center; color:#64748B;">आपने अभी तक कोई फॉर्म 6 जमा नहीं किया है। किसी परिवार को खोलकर "आधार से फॉर्म 6 भरें" का उपयोग करें।</div>';
+            return;
+        }
+        const statusMap = {
+            pending: { lbl: 'प्रिंट प्रतीक्षारत', bg: '#FEF3C7', fg: '#92400E' },
+            printed: { lbl: 'प्रिंटेड', bg: '#DBEAFE', fg: '#1E40AF' },
+            submitted_eci: { lbl: 'ECI जमा', bg: '#DCFCE7', fg: '#166534' },
+            completed: { lbl: 'पूर्ण', bg: '#DCFCE7', fg: '#166534' },
+        };
+        body.innerHTML = items.map(it => {
+            const st = statusMap[it.status] || { lbl: it.status, bg: '#F1F5F9', fg: '#334155' };
+            const sz = window.VoterForm6 ? window.VoterForm6.formatBytesLabel(it.total_image_size) : '';
+            return `
+                <div style="border:1px solid #E2E8F0; border-radius:10px; padding:11px 13px; margin-bottom:9px; background:#fff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div style="flex:1; min-width:220px;">
+                        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                            <span style="font-family:monospace; font-size:0.75rem; background:#EFF6FF; color:#1E40AF; padding:2px 7px; border-radius:5px; font-weight:700;">${escapeHtml(it.app_ref)}</span>
+                            <strong style="font-size:0.95rem; color:#0F172A;">${escapeHtml(it.applicant_name_hi)}</strong>
+                            <span style="background:${st.bg}; color:${st.fg}; padding:2px 8px; border-radius:999px; font-size:0.72rem; font-weight:700;">${escapeHtml(st.lbl)}</span>
+                        </div>
+                        <div style="font-size:0.78rem; color:#475569; margin-top:4px;">
+                            ${escapeHtml(it.relation_type || 'पिता')}: <strong>${escapeHtml(it.relative_name_hi || '--')}</strong> • भाग <strong>${escapeHtml(it.part_no || '--')}</strong> • संबंधी: ${escapeHtml(it.anchor_name || '--')} (क्र० ${escapeHtml(String(it.anchor_serial_no || '--'))}) • साइज: ${escapeHtml(sz)}
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" onclick="window.openPortalEditSavedForm6(${it.id})" style="background:#047857; color:#fff; border:none; padding:7px 12px; border-radius:7px; font-weight:700; font-size:0.78rem; cursor:pointer;">
+                            ✏️ एडिट करें
+                        </button>
+                        <button type="button" onclick="window.previewSavedPortalForm6(${it.id})" style="background:#1E3A8A; color:#fff; border:none; padding:7px 12px; border-radius:7px; font-weight:700; font-size:0.78rem; cursor:pointer;">
+                            👁️ 4-पेज देखें / प्रिंट
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    } catch (err) {
+        body.innerHTML = `<div style="padding:20px; color:#DC2626; font-weight:700;">⚠️ ${escapeHtml(err.message)}</div>`;
+    }
+};
+
+window.previewSavedPortalForm6 = async function (appId) {
+    try {
+        const fetchFn = (window.VoterAuth && window.VoterAuth.authFetch) || fetch;
+        const res = await fetchFn(`/api/form6/applications/${appId}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'लोड विफल');
+        if (window.VoterForm6) {
+            await window.VoterForm6.printForm6SingleA4(data.application, { fetchFn });
+        }
+    } catch (err) {
+        showToast(err.message || 'फॉर्म 6 खोलने में त्रुटि।', 'error');
+    }
+};

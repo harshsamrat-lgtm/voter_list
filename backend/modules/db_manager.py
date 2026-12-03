@@ -20,10 +20,23 @@ class DatabaseManager:
     """Manages voter SQLite database registries, active targets, and search defaults."""
 
     REGISTRY_FILE = DATA_DIR / "databases.json"
+    _registry_cache: Optional[Dict[str, Any]] = None
+    _registry_cache_ts: float = 0.0
+    _registry_cache_sig: Optional[Tuple[int, int]] = None
 
     @classmethod
     def _ensure_registry(cls) -> Dict[str, Any]:
-        """Loads or initializes the databases.json registry file."""
+        """Loads or initializes the databases.json registry file (cached to avoid per-query disk scans)."""
+        import time as _time
+        now = _time.monotonic()
+        if cls._registry_cache is not None and (now - cls._registry_cache_ts) < 5.0:
+            try:
+                st = cls.REGISTRY_FILE.stat()
+                if cls._registry_cache_sig == (st.st_mtime_ns, st.st_size):
+                    return cls._registry_cache
+            except Exception:
+                pass
+
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         default_db_file = DB_PATH.name  # voters.db
 
@@ -121,6 +134,14 @@ class DatabaseManager:
         if changed:
             cls._write_registry(registry)
 
+        try:
+            st = cls.REGISTRY_FILE.stat()
+            cls._registry_cache = registry
+            cls._registry_cache_ts = _time.monotonic()
+            cls._registry_cache_sig = (st.st_mtime_ns, st.st_size)
+        except Exception:
+            pass
+
         return registry
 
     @classmethod
@@ -130,6 +151,9 @@ class DatabaseManager:
         with open(temp_file, "w", encoding="utf-8") as f:
             json.dump(registry, f, ensure_ascii=False, indent=2)
         temp_file.replace(cls.REGISTRY_FILE)
+        cls._registry_cache = None
+        cls._registry_cache_ts = 0.0
+        cls._registry_cache_sig = None
 
     @classmethod
     def get_db_path(cls, db_id: Optional[str] = None) -> Path:

@@ -24,8 +24,25 @@ Professional 4-Tier Caste Auto-Determination Architecture:
 """
 
 import re
+from functools import lru_cache
 from typing import List, Dict, Any, Optional, Set, Tuple
 from collections import defaultdict
+
+_HOUSE_STRIP_EDGE_RE = re.compile(r'^[,\s\-–:]+|[,\s\-–:]+$')
+_HOUSE_PUNCT_RE = re.compile(r'[><+~*|!।॥”"“\'`#?@^&;_]+')
+_SPACE_RE = re.compile(r'\s+')
+_LEADING_ZERO_RE = re.compile(r'^0+(?=[1-9])')
+_HYPHEN_ALPHA_RE = re.compile(r'[-–](?=[A-Z\u0900-\u097F])')
+_NON_DIGITS_RE = re.compile(r'\D')
+_NON_WORD_DEVA_RE = re.compile(r'[^\w\s\u0900-\u097F]')
+_OCR_NAME_FIX_RE_LIST = (
+    (re.compile(r'\bध्र्म\b'), 'धर्म'),
+    (re.compile(r'\bधमर्\b'), 'धर्म'),
+    (re.compile(r'\bशमार्\b'), 'शर्मा'),
+    (re.compile(r'\bउमिर्ला\b'), 'उर्मिला'),
+    (re.compile(r'\bभबवान\b'), 'भगवान'),
+    (re.compile(r'\bकिशेर\b'), 'किशोर'),
+)
 
 from .caste_detector import (
     CASTE_PRESETS,
@@ -66,6 +83,7 @@ def is_generic_house_no(house_no: Optional[str]) -> bool:
     return cleaned in GENERIC_HOUSE_NUMBERS or (cleaned.isdigit() and int(cleaned) == 0)
 
 
+@lru_cache(maxsize=32768)
 def normalize_house_key(house_no: Optional[str]) -> str:
     """Normalizes house number string for clustering (handles Devanagari numerals, leading zeros, and sub-house variations)."""
     if not house_no:
@@ -73,13 +91,12 @@ def normalize_house_key(house_no: Optional[str]) -> str:
     h = str(house_no).strip().upper()
     devanagari_to_ascii = str.maketrans("०१२३४५६७८९", "0123456789")
     h = h.translate(devanagari_to_ascii)
-    h = re.sub(r'[><+~*|!।॥”"“\'`#?@^&;_]+', '', h)
-    h = re.sub(r'\s+', '', h)
+    h = _HOUSE_PUNCT_RE.sub('', h)
+    h = _SPACE_RE.sub('', h)
     # Strip leading zeros if followed by non-zero digit: 04 -> 4, 04A -> 4A
-    if re.match(r'^0+[1-9]', h):
-        h = re.sub(r'^0+', '', h)
+    h = _LEADING_ZERO_RE.sub('', h)
     # Normalize hyphen before letters: 12-क -> 12क, 12-A -> 12A
-    h = re.sub(r'[-–](?=[A-Z\u0900-\u097F])', '', h)
+    h = _HYPHEN_ALPHA_RE.sub('', h)
     return h
 
 
@@ -91,7 +108,7 @@ def parse_serial_no(serial_val: Any) -> Optional[int]:
         return serial_val
     try:
         s_str = str(serial_val).strip()
-        digits = re.sub(r'\D', '', s_str)
+        digits = _NON_DIGITS_RE.sub('', s_str)
         if digits:
             return int(digits)
     except Exception:
@@ -99,19 +116,16 @@ def parse_serial_no(serial_val: Any) -> Optional[int]:
     return None
 
 
+@lru_cache(maxsize=32768)
 def clean_and_normalize_name(name_str: Optional[str]) -> str:
     """Normalizes Hindi names by stripping zero-width joiners, nuktas, punctuation, and honorifics."""
     if not name_str:
         return ""
     clean = normalize_devanagari_nukta(name_str)
     # OCR typo fixes for common given/father names
-    clean = re.sub(r'\bध्र्म\b', 'धर्म', clean)
-    clean = re.sub(r'\bधमर्\b', 'धर्म', clean)
-    clean = re.sub(r'\bशमार्\b', 'शर्मा', clean)
-    clean = re.sub(r'\bउमिर्ला\b', 'उर्मिला', clean)
-    clean = re.sub(r'\bभबवान\b', 'भगवान', clean)
-    clean = re.sub(r'\bकिशेर\b', 'किशोर', clean)
-    clean = re.sub(r'[^\w\s\u0900-\u097F]', ' ', clean)
+    for rx, repl in _OCR_NAME_FIX_RE_LIST:
+        clean = rx.sub(repl, clean)
+    clean = _NON_WORD_DEVA_RE.sub(' ', clean)
     tokens = clean.split()
     if not tokens:
         return ""

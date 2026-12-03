@@ -338,7 +338,7 @@
             <p id="pageSubtitle">इस कंप्यूटर पर सॉफ़्टवेयर प्रारंभ करने हेतु अपनी अधिकृत सुरक्षा कुंजी (License Key) दर्ज करें।</p>
         </div>
 
-        <!-- 2-Step Progress Indicator -->
+        <!-- 3-Step Progress Indicator -->
         <div class="steps-container">
             <div class="step-bubble active" id="stepBubble1">
                 <span id="stepIcon1">1</span>
@@ -347,11 +347,16 @@
             <div class="step-separator"></div>
             <div class="step-bubble" id="stepBubble2">
                 <span id="stepIcon2">2</span>
-                <span>व्यवस्थापक (Admin) खाता</span>
+                <span>Ngrok व डोमेन</span>
+            </div>
+            <div class="step-separator"></div>
+            <div class="step-bubble" id="stepBubble3">
+                <span id="stepIcon3">3</span>
+                <span>Admin खाता</span>
             </div>
         </div>
 
-        <!-- STEP 1: License KEY & HWID Section -->
+        <!-- STEP 1: License KEY & HWID / 48-Hour Trial Section -->
         <div id="step1Section">
             <!-- Hardware ID Display Box -->
             <div class="hwid-card">
@@ -384,9 +389,73 @@
                     <span id="btnText">ऑनलाइन सक्रिय करें (Activate License)</span>
                 </button>
             </form>
+
+            <!-- 48-Hour Trial Button (Shown on fresh PC when trial has not been used yet) -->
+            <div id="trialStartWrap" style="display: none; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--border-accent); text-align: center;">
+                <button type="button" id="btnStartTrial" onclick="handleStartTrial()"
+                    style="width: 100%; padding: 12px 14px; background: #FFF7ED; border: 1.5px solid #F59E0B; border-radius: var(--radius-md); color: #B45309; font-family: var(--font-sans); font-size: 0.94rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                    <span id="btnTrialIcon">⏱️</span>
+                    <span id="btnTrialText">बिना Key के 48 घंटे निःशुल्क ट्रायल शुरू करें</span>
+                </button>
+                <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 6px;">
+                    केवल एक बार प्रति कंप्यूटर मान्य · 48 घंटे बाद लाइसेंस कुंजी अनिवार्य होगी
+                </div>
+            </div>
         </div>
 
-        <!-- STEP 2: Create Admin User Form (Appears after Security Key verification) -->
+        <!-- STEP 2: Ngrok Authtoken & Free Static Domain Setup -->
+        <div id="stepNgrokSection" style="display: none;">
+            <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 18px; display: flex; align-items: center; gap: 10px;">
+                <span style="font-size: 1.35rem;">🌐</span>
+                <div style="font-size: 0.85rem; color: #1E40AF; font-weight: 500; line-height: 1.4;">
+                    <strong>ऑनलाइन वोटर सर्च लिंक (Ngrok) सेटअप:</strong> कृपया अपना Ngrok Authtoken व मुफ़्त स्टैटिक डोमेन दर्ज कर सेव करें।
+                </div>
+            </div>
+
+            <form id="ngrokSetupForm" onsubmit="handleNgrokSetup(event)">
+                <div class="input-group">
+                    <label class="input-label" for="ngrokTokenInput">Ngrok Authtoken:</label>
+                    <input 
+                        type="text" 
+                        id="ngrokTokenInput" 
+                        class="key-input text-input" 
+                        placeholder="उदा. 2xABCDEF1234567890_xxxxxxxxx" 
+                        required 
+                        autocomplete="off"
+                        spellcheck="false"
+                    >
+                </div>
+
+                <div class="input-group">
+                    <label class="input-label" for="ngrokDomainInput">फ्री स्टैटिक डोमेन (Free Static Domain):</label>
+                    <input 
+                        type="text" 
+                        id="ngrokDomainInput" 
+                        class="key-input text-input" 
+                        placeholder="उदा. my-voter-portal.ngrok-free.app" 
+                        autocomplete="off"
+                        spellcheck="false"
+                    >
+                    <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 4px;">
+                        ℹ️ <strong>dashboard.ngrok.com</strong> से Authtoken और 1 फ्री Static Domain प्राप्त कर यहाँ सेव करें।
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-activate" id="btnNgrokSave">
+                    <span id="btnNgrokIcon">💾</span>
+                    <span id="btnNgrokText">Ngrok सेटिंग्स सेव करें और आगे बढ़ें</span>
+                </button>
+            </form>
+
+            <div style="text-align: center; margin-top: 12px;">
+                <button type="button" onclick="skipNgrokSetup()"
+                    style="background: none; border: none; color: var(--text-secondary); font-size: 0.84rem; font-weight: 600; cursor: pointer; text-decoration: underline;">
+                    बाद में सेट करें (आगे बढ़ें →)
+                </button>
+            </div>
+        </div>
+
+        <!-- STEP 3: Create Admin User Form (Appears after Ngrok Setup) -->
         <div id="step2Section" style="display: none;">
             <div style="background: #F0FDF4; border: 1px solid #BBF7D0; border-radius: var(--radius-md); padding: 12px 14px; margin-bottom: 20px; display: flex; align-items: center; gap: 10px;">
                 <span style="font-size: 1.4rem;">🎉</span>
@@ -516,14 +585,36 @@
             return "Admin PC (" + (navigator.platform || "Windows") + ")";
         }
 
+        let needsAdminAfterNgrok = true;
+
+        function switchToNgrokStep() {
+            document.getElementById('step1Section').style.display = 'none';
+            document.getElementById('stepNgrokSection').style.display = 'block';
+            document.getElementById('step2Section').style.display = 'none';
+
+            document.getElementById('stepBubble1').className = 'step-bubble completed';
+            document.getElementById('stepIcon1').textContent = '✅';
+            document.getElementById('stepBubble2').className = 'step-bubble active';
+
+            document.getElementById('pageTitle').textContent = 'Ngrok व स्टैटिक डोमेन सेटअप';
+            document.getElementById('pageSubtitle').textContent = 'ऑनलाइन वोटर सर्च लिंक के लिए अपना Ngrok Authtoken और फ्री स्टैटिक डोमेन सेव करें।';
+            document.getElementById('footerNote').innerHTML = 'यह सेटिंग्स <strong>data/tunnel_config.json</strong> में स्थायी रूप से सेव हो जाएँगी।';
+
+            setTimeout(() => {
+                document.getElementById('ngrokTokenInput').focus();
+            }, 100);
+        }
+
         function switchToStep2() {
             document.getElementById('step1Section').style.display = 'none';
+            document.getElementById('stepNgrokSection').style.display = 'none';
             document.getElementById('step2Section').style.display = 'block';
 
             document.getElementById('stepBubble1').className = 'step-bubble completed';
             document.getElementById('stepIcon1').textContent = '✅';
-
-            document.getElementById('stepBubble2').className = 'step-bubble active';
+            document.getElementById('stepBubble2').className = 'step-bubble completed';
+            document.getElementById('stepIcon2').textContent = '✅';
+            document.getElementById('stepBubble3').className = 'step-bubble active';
 
             document.getElementById('pageTitle').textContent = 'मुख्य व्यवस्थापक खाता निर्माण';
             document.getElementById('pageSubtitle').textContent = 'इस कंप्यूटर के लिए अपना स्थानीय एडमिन खाता सेट करें।';
@@ -534,26 +625,62 @@
             }, 100);
         }
 
+        function finishOrProceedAfterNgrok() {
+            if (needsAdminAfterNgrok) {
+                switchToStep2();
+            } else {
+                showStatus("✅ सेटअप पूर्ण! सॉफ्टवेयर खुल रहा है...", 'success');
+                setTimeout(() => {
+                    window.location.href = '/admin';
+                }, 900);
+            }
+        }
+
         // Load License & HWID status on page load
         async function loadStatus() {
             try {
                 const res = await fetch('/api/license/status');
                 const data = await res.json();
+                if (data.is_remote_client) {
+                    if (data.is_activated) {
+                        window.location.href = '/search';
+                    } else {
+                        document.getElementById('step1Section').style.display = 'none';
+                        showStatus("अन्य डिवाइस (Wi-Fi / Ngrok) से एक्टिवेशन कुंजी दर्ज नहीं की जा सकती। कृपया मुख्य सर्वर कंप्यूटर पर सक्रियण पूर्ण करें।", 'error');
+                    }
+                    return;
+                }
                 currentHwid = data.hwid || "HWID-UNKNOWN";
                 document.getElementById('hwidDisplay').textContent = currentHwid;
+                needsAdminAfterNgrok = Boolean(data.needs_admin_setup);
+                if (data.ngrok_domain) {
+                    const domEl = document.getElementById('ngrokDomainInput');
+                    if (domEl) domEl.value = data.ngrok_domain;
+                }
+
+                const trialWrap = document.getElementById('trialStartWrap');
+                if (trialWrap) {
+                    trialWrap.style.display = (!data.is_activated && data.trial_available) ? 'block' : 'none';
+                }
 
                 if (data.is_activated) {
-                    if (data.needs_admin_setup) {
-                        // License is valid, but admin user has not been created yet!
+                    const edTag = data.is_trial
+                        ? `48-घंटे ट्रायल (शेष: ${data.trial_hours_remaining || 0} घंटे)`
+                        : (data.edition === 'restricted' ? 'सीमित संस्करण (Restricted)' : 'पूर्ण संस्करण (Full)');
+                    if (data.needs_ngrok_setup || (!data.has_ngrok_config && data.needs_admin_setup)) {
+                        switchToNgrokStep();
+                        showStatus(`सॉफ्टवेयर सक्रिय है (${edTag})। अब कृपया Ngrok Authtoken व फ्री स्टैटिक डोमेन सेव करें।`, 'info');
+                    } else if (data.needs_admin_setup) {
                         switchToStep2();
-                        showStatus("लाइसेंस पहले से सक्रिय है। कृपया नीचे व्यवस्थापक खाता बनाएँ।", 'info');
+                        showStatus(`सॉफ्टवेयर सक्रिय है (${edTag})। कृपया नीचे व्यवस्थापक खाता बनाएँ।`, 'info');
                     } else {
-                        // Both license and admin account exist!
-                        showStatus(`सॉफ्टवेयर पहले से सक्रिय है! (${data.client_name || 'अधिकृत'}, शेष: ${data.days_remaining} दिन)`, 'success');
+                        showStatus(`सॉफ्टवेयर पहले से सक्रिय है! (${data.client_name || 'अधिकृत'} · ${edTag})`, 'success');
                         setTimeout(() => {
                             window.location.href = '/admin';
                         }, 1200);
                     }
+                } else if (data.status === 'trial_expired') {
+                    showStatus(data.message || "48 घंटे का निःशुल्क ट्रायल समाप्त हो चुका है। कृपया वैध लाइसेंस कुंजी दर्ज करें।", 'error');
                 } else if (data.status === 'expired') {
                     showStatus(data.message || "लाइसेंस समाप्त हो चुका है। कृपया नई कुंजी दर्ज करें।", 'error');
                 } else if (data.status === 'revoked') {
@@ -562,6 +689,44 @@
             } catch (err) {
                 document.getElementById('hwidDisplay').textContent = "कनेक्ट नहीं हो सका";
                 showStatus("स्थानीय सर्वर से संपर्क नहीं हो सका। कृपया सर्वर चालू रखें।", 'error');
+            }
+        }
+
+        // Handle 48-Hour Trial Start (without Key)
+        async function handleStartTrial() {
+            const btn = document.getElementById('btnStartTrial');
+            const btnText = document.getElementById('btnTrialText');
+            const btnIcon = document.getElementById('btnTrialIcon');
+            if (btn) btn.disabled = true;
+            if (btnIcon) btnIcon.innerHTML = '<span class="spinner" style="border-top-color:#B45309;border-color:rgba(180,83,9,0.25);"></span>';
+            if (btnText) btnText.textContent = "48 घंटे ट्रायल प्रारंभ हो रहा है...";
+            hideStatus();
+
+            try {
+                const res = await fetch('/api/license/start-trial', { method: 'POST' });
+                const data = await res.json();
+                if (res.ok && data.status === 'success') {
+                    needsAdminAfterNgrok = Boolean(data.needs_admin_setup);
+                    showStatus("✅ " + data.message, 'success');
+                    setTimeout(() => {
+                        hideStatus();
+                        if (data.needs_ngrok_setup) {
+                            switchToNgrokStep();
+                        } else {
+                            finishOrProceedAfterNgrok();
+                        }
+                    }, 800);
+                } else {
+                    showStatus("❌ " + (data.detail || data.message || "ट्रायल प्रारंभ नहीं हो सका।"), 'error');
+                    if (btn) btn.disabled = false;
+                    if (btnIcon) btnIcon.textContent = "⏱️";
+                    if (btnText) btnText.textContent = "बिना Key के 48 घंटे निःशुल्क ट्रायल शुरू करें";
+                }
+            } catch (err) {
+                showStatus("❌ सर्वर त्रुटि: " + err.message, 'error');
+                if (btn) btn.disabled = false;
+                if (btnIcon) btnIcon.textContent = "⏱️";
+                if (btnText) btnText.textContent = "बिना Key के 48 घंटे निःशुल्क ट्रायल शुरू करें";
             }
         }
 
@@ -605,19 +770,18 @@
 
                 const data = await res.json();
                 if (res.ok && data.status === 'success') {
+                    needsAdminAfterNgrok = Boolean(data.needs_admin_setup);
                     showStatus("✅ " + data.message, 'success');
-                    if (data.needs_admin_setup !== false) {
-                        // Move to Step 2: Create Admin Account
-                        setTimeout(() => {
-                            hideStatus();
+                    setTimeout(() => {
+                        hideStatus();
+                        if (data.needs_ngrok_setup) {
+                            switchToNgrokStep();
+                        } else if (data.needs_admin_setup) {
                             switchToStep2();
-                        }, 1000);
-                    } else {
-                        btnText.textContent = "सफल! सॉफ्टवेयर खुल रहा है...";
-                        setTimeout(() => {
+                        } else {
                             window.location.href = '/admin';
-                        }, 1200);
-                    }
+                        }
+                    }, 900);
                 } else {
                     showStatus("❌ " + (data.detail || data.message || "सत्यापन विफल रहा।"), 'error');
                     btn.disabled = false;
@@ -630,6 +794,57 @@
                 btnIcon.textContent = "⚡";
                 btnText.textContent = "ऑनलाइन सक्रिय करें";
             }
+        }
+
+        // Handle Step 2: Ngrok Authtoken & Free Static Domain Setup
+        async function handleNgrokSetup(e) {
+            e.preventDefault();
+            const token = (document.getElementById('ngrokTokenInput').value || '').trim();
+            const domain = (document.getElementById('ngrokDomainInput').value || '').trim();
+            if (!token) {
+                showStatus("कृपया Ngrok Authtoken दर्ज करें।", 'error');
+                return;
+            }
+
+            const btn = document.getElementById('btnNgrokSave');
+            const btnText = document.getElementById('btnNgrokText');
+            const btnIcon = document.getElementById('btnNgrokIcon');
+            btn.disabled = true;
+            btnIcon.innerHTML = '<span class="spinner"></span>';
+            btnText.textContent = "Ngrok सेटिंग्स सेव हो रही हैं...";
+            hideStatus();
+
+            try {
+                const res = await fetch('/api/license/setup-ngrok', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ngrok_authtoken: token, ngrok_domain: domain })
+                });
+                const data = await res.json();
+                if (res.ok && data.status === 'success') {
+                    needsAdminAfterNgrok = Boolean(data.needs_admin_setup);
+                    showStatus("✅ " + data.message, 'success');
+                    setTimeout(() => {
+                        hideStatus();
+                        finishOrProceedAfterNgrok();
+                    }, 800);
+                } else {
+                    showStatus("❌ " + (data.detail || data.message || "Ngrok सेव करने में त्रुटि।"), 'error');
+                    btn.disabled = false;
+                    btnIcon.textContent = "💾";
+                    btnText.textContent = "Ngrok सेटिंग्स सेव करें और आगे बढ़ें";
+                }
+            } catch (err) {
+                showStatus("❌ सर्वर त्रुटि: " + err.message, 'error');
+                btn.disabled = false;
+                btnIcon.textContent = "💾";
+                btnText.textContent = "Ngrok सेटिंग्स सेव करें और आगे बढ़ें";
+            }
+        }
+
+        function skipNgrokSetup() {
+            hideStatus();
+            finishOrProceedAfterNgrok();
         }
 
         // Handle Step 2: Admin User Creation

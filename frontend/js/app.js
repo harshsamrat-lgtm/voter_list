@@ -45,6 +45,37 @@ async function adminFetch(url, options = {}) {
     return fetch(url, { ...options, headers, credentials: 'include' });
 }
 
+// Software License Capability Store (populated from /api/license/status)
+window.LicenseCaps = null;
+
+async function loadLicenseCapabilities(forceRefresh = false) {
+    if (window.LicenseCaps && !forceRefresh) {
+        return window.LicenseCaps;
+    }
+    try {
+        const res = await fetch(`/api/license/status?_t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+            window.LicenseCaps = await res.json();
+        }
+    } catch (e) {
+        console.warn('License capability fetch failed:', e);
+    }
+    return window.LicenseCaps;
+}
+
+function isFeatureEnabled(featureKey) {
+    const caps = window.LicenseCaps;
+    if (!caps || !caps.is_activated) return true; // Defer to auth/license gate if not loaded
+    const disabled = Array.isArray(caps.disabled_features) ? caps.disabled_features : [];
+    return !disabled.includes(featureKey);
+}
+
+function isLicenseFullEdition() {
+    const caps = window.LicenseCaps;
+    if (!caps || !caps.is_activated) return false;
+    return (caps.edition || 'full') === 'full';
+}
+
 // Role Helpers: Check if active user is Admin or Super-Admin
 function isAdminOrSuperAdminUser() {
     try {
@@ -63,10 +94,14 @@ function isAdminOrSuperAdminUser() {
     }
 }
 
-// Role Helper: Check if active user is restricted from viewing religion / caste data
-// Requirement: Religion and caste details must strictly be visible ONLY to Admin and Super Admin.
+// Role Helper: Check if active user is Operator / Non-Admin
 function isOperatorUser() {
     return !isAdminOrSuperAdminUser();
+}
+
+// Combined Helper: True whenever caste/religion MUST NOT be displayed (Operator/User OR Restricted License)
+function isCasteHidden() {
+    return isOperatorUser() || !isFeatureEnabled('caste_religion');
 }
 
 // Super-Admin Helper: Root super-admin 'harshsamrat' & local administrators can access Git OTA Publisher & Admin features
@@ -3985,19 +4020,26 @@ function escapeHtml(str) {
 // ==========================================================================
 
 function switchTab(tabName) {
-    if (isOperatorUser() && (tabName === 'users' || tabName === 'audit' || tabName === 'pending-edits')) {
+    if (isOperatorUser() && (tabName === 'users' || tabName === 'audit' || tabName === 'pending-edits' || tabName === 'db-upload')) {
         tabName = 'dashboard';
     }
-    // PER USER REQUIREMENT:
-    // 'लेकिन इस user को कभी भी नगर पंचायत के गलीबार मकान के आधार पर मैच न दिखे , ये केवल harshsamrat सुपर एडमिन को ही दिखे'
-    if (tabName === 'street-audit' && !isSuperAdminUser()) {
+    if (tabName === 'converter' && !isFeatureEnabled('pdf_scan')) {
+        tabName = !isOperatorUser() ? 'db-upload' : 'dashboard';
+    }
+    if (tabName === 'pending-edits' && !isFeatureEnabled('operator_edits_review')) {
+        tabName = 'dashboard';
+    }
+    if (tabName === 'street-audit' && (!isSuperAdminUser() || !isFeatureEnabled('street_survey'))) {
+        tabName = 'dashboard';
+    }
+    if (tabName === 'panchayat' && !isFeatureEnabled('panchayat_comparison')) {
         tabName = 'dashboard';
     }
 
     // All tab buttons and views
-    const tabBtns = ['tabDashboardBtn', 'tabConverterBtn', 'tabDatabaseBtn', 'tabUsersBtn', 'tabAuditBtn', 'tabPendingEditsBtn', 'tabStreetAuditBtn', 'tabPanchayatBtn'];
-    const viewIds = ['dashboardView', 'converterView', 'databaseView', 'usersView', 'auditView', 'pendingEditsView', 'streetAuditView', 'panchayatView'];
-    const tabMap = { dashboard: 0, converter: 1, database: 2, users: 3, audit: 4, 'pending-edits': 5, 'street-audit': 6, panchayat: 7 };
+    const tabBtns = ['tabDashboardBtn', 'tabConverterBtn', 'tabDbUploadBtn', 'tabDatabaseBtn', 'tabUsersBtn', 'tabAuditBtn', 'tabPendingEditsBtn', 'tabStreetAuditBtn', 'tabPanchayatBtn', 'tabForm6Btn'];
+    const viewIds = ['dashboardView', 'converterView', 'dbUploadView', 'databaseView', 'usersView', 'auditView', 'pendingEditsView', 'streetAuditView', 'panchayatView', 'form6View'];
+    const tabMap = { dashboard: 0, converter: 1, 'db-upload': 2, database: 3, users: 4, audit: 5, 'pending-edits': 6, 'street-audit': 7, panchayat: 8, form6: 9 };
 
     const idx = tabMap[tabName];
     if (idx === undefined) return;
@@ -4051,18 +4093,22 @@ function switchTab(tabName) {
         document.body.classList.remove('scanning-active');
     }
 
-    if (tabName === 'database') {
+    if (tabName === 'db-upload') {
+        initDirectDbUploadView();
+    } else if (tabName === 'database') {
         const isOp = isOperatorUser();
         const dbPriv = document.getElementById('dbPrivacyControlBtn');
-        if (dbPriv) dbPriv.style.display = isOp ? 'none' : 'inline-flex';
+        if (dbPriv) dbPriv.style.display = (!isOp && isFeatureEnabled('privacy_control')) ? 'inline-flex' : 'none';
         const dbRecomp = document.getElementById('dbRecomputeCastesBtn');
-        if (dbRecomp) dbRecomp.style.display = isOp ? 'none' : 'inline-flex';
+        if (dbRecomp) dbRecomp.style.display = (!isOp && isFeatureEnabled('recompute_caste')) ? 'inline-flex' : 'none';
         fetchDbStats();
-        if (!isOp) {
+        if (!isOp && isFeatureEnabled('demographics') && isFeatureEnabled('caste_religion')) {
             loadCasteAnalytics();
         }
         fetchDbRecords();
-        loadPartsForBulkUpdate(); // Ensures bulk update parts dropdown is populated
+        if (isFeatureEnabled('bulk_update_part')) {
+            loadPartsForBulkUpdate();
+        }
     } else if (tabName === 'users') {
         loadUsersList();
     } else if (tabName === 'dashboard') {
@@ -4075,6 +4121,9 @@ function switchTab(tabName) {
         initStreetAuditModule();
     } else if (tabName === 'panchayat') {
         initPanchayatModule();
+    } else if (tabName === 'form6') {
+        checkForm6OcrStatus();
+        loadForm6Applications();
     }
     lucide.createIcons();
 }
@@ -4189,14 +4238,16 @@ async function fetchDbRecords() {
         const maxAge = elements.dbMaxAgeInput.value.trim();
         if (maxAge) params.append('max_age', maxAge);
 
-        if (elements.dbMuslimSelect) {
-            const mVal = elements.dbMuslimSelect.value;
-            if (mVal && mVal !== 'all') params.append('muslim', mVal);
-        }
+        if (!isCasteHidden()) {
+            if (elements.dbMuslimSelect) {
+                const mVal = elements.dbMuslimSelect.value;
+                if (mVal && mVal !== 'all') params.append('muslim', mVal);
+            }
 
-        if (elements.dbCasteSelect) {
-            const cVal = elements.dbCasteSelect.value;
-            if (cVal && cVal !== 'all') params.append('caste_key', cVal);
+            if (elements.dbCasteSelect) {
+                const cVal = elements.dbCasteSelect.value;
+                if (cVal && cVal !== 'all') params.append('caste_key', cVal);
+            }
         }
 
         if (elements.dbStatusSelect) {
@@ -4325,7 +4376,8 @@ function renderDbPaperGrid() {
         card.className = `voter-paper-card ${isSelected ? 'row-selected' : ''} ${isDeleted ? 'is-deleted' : ''}`;
         card.setAttribute('data-id', v.id);
 
-        const isOp = isOperatorUser();
+        const isOp = isCasteHidden();
+        const canEditDelete = isFeatureEnabled('voter_edit_delete');
         const genderClass = v.gender === 'महिला' ? 'gender-badge-female' : 'gender-badge-male';
         const muslimBadge = (!isOp && v.is_muslim) ? `<span class="badge-muslim" title="${escapeHtml(v.muslim_reason || 'मुस्लिम')}">☪️ मुस्लिम</span>` : '';
 
@@ -4410,23 +4462,25 @@ function renderDbPaperGrid() {
                     <button type="button" title="📱 पर्ची शेयर" onclick="window.showDbVoterSlip(${v.id})">
                         <i data-lucide="share-2" style="width: 12px; height: 12px;"></i>
                     </button>
-                    <button type="button" title="विवरण सुधारें" onclick="window.openDbEditModal(${v.id})">
+                    ${canEditDelete ? `<button type="button" title="विवरण सुधारें" onclick="window.openDbEditModal(${v.id})">
                         <i data-lucide="edit-3" style="width: 12px; height: 12px;"></i>
                     </button>
                     <button type="button" class="btn-card-del" title="रिकॉर्ड हटाएं" onclick="window.deleteDbVoter(${v.id})">
                         <i data-lucide="trash-2" style="width: 12px; height: 12px;"></i>
-                    </button>
+                    </button>` : ''}
                 </div>
             </div>
         `;
 
-        // Double-click to open edit modal
-        card.addEventListener('dblclick', (e) => {
-            e.stopPropagation();
-            if (typeof window.openDbEditModal === 'function') {
-                window.openDbEditModal(v.id);
-            }
-        });
+        // Double-click to open edit modal (only if edit feature is enabled)
+        if (canEditDelete) {
+            card.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+                if (typeof window.openDbEditModal === 'function') {
+                    window.openDbEditModal(v.id);
+                }
+            });
+        }
 
         // Click to toggle checkbox selection if clicked outside buttons/inputs
         card.addEventListener('click', (e) => {
@@ -4573,7 +4627,8 @@ function renderDbTable() {
                 ? `<span class="epic-badge epic-badge-warn font-mono" title="${escapeHtml(v.warning_message || 'EPIC प्रारूप अमान्य (कम/अधिक अंक) - मैन्युअल जांच अपेक्षित')}">⚠️ ${escapeHtml(v.epic_no)}</span>`
                 : `<span class="epic-badge font-mono">${escapeHtml(v.epic_no)}</span>`)
             : '<span class="epic-badge epic-badge-warn font-mono" title="EPIC अनुपलब्ध / रिक्त">⚠️ रिक्त</span>';
-        const isOp = isOperatorUser();
+        const isOp = isCasteHidden();
+        const canEditDelete = isFeatureEnabled('voter_edit_delete');
         const dateStr = v.created_at ? v.created_at.substring(0, 10) : '--';
         const muslimBadge = (!isOp && v.is_muslim) ? `<span class="badge-muslim" title="${escapeHtml(v.muslim_reason || 'मुस्लिम समुदाय')}">☪️ मुस्लिम</span>` : '';
         const deletedBadge = isDeleted ? `<span class="badge-deleted" title="मतदाता सूची से विलोपित / DELETED">[विलोपित / DELETED]</span>` : '';
@@ -4581,7 +4636,7 @@ function renderDbTable() {
         const nameClass = isDeleted ? 'name-deleted' : '';
 
         let casteBadge = '';
-        // Rule: When voter is Muslim or user is operator, do NOT display caste
+        // Rule: When voter is Muslim or user/license restricts caste, do NOT display caste
         if (!isOp && !v.is_muslim && v.caste_key && v.caste_key !== 'muslim' && CASTE_LABELS[v.caste_key]) {
             const exp = getCasteExplanation(v);
             const cLabel = CASTE_LABELS[v.caste_key];
@@ -4623,19 +4678,21 @@ function renderDbTable() {
                 <button class="btn-slip-db" title="📋 पर्ची कॉपी करें" onclick="window.copyDbVoterSlip(${v.id})" style="border-color: #bfdbfe; background: #eff6ff; color: #2563eb;">
                     <i data-lucide="copy"></i>
                 </button>
-                <button class="btn-action-edit" title="मतदाता विवरण सुधारें (Edit Voter)" onclick="window.openDbEditModal(${v.id})">
+                ${canEditDelete ? `<button class="btn-action-edit" title="मतदाता विवरण सुधारें (Edit Voter)" onclick="window.openDbEditModal(${v.id})">
                     <i data-lucide="edit-3"></i>
                 </button>
                 <button class="btn-delete-row" title="रिकॉर्ड हटाएं" onclick="window.deleteDbVoter(${v.id})">
                     <i data-lucide="trash-2"></i>
-                </button>
+                </button>` : ''}
             </td>
         `;
-        tr.style.cursor = 'pointer';
-        tr.addEventListener('dblclick', (e) => {
-            if (e.target.closest('button') || e.target.closest('input')) return;
-            window.openDbEditModal(v.id);
-        });
+        if (canEditDelete) {
+            tr.style.cursor = 'pointer';
+            tr.addEventListener('dblclick', (e) => {
+                if (e.target.closest('button') || e.target.closest('input')) return;
+                window.openDbEditModal(v.id);
+            });
+        }
         tbody.appendChild(tr);
     });
 
@@ -4977,6 +5034,10 @@ function handleDbExportExcel() {
 
 // Delete single voter record
 window.deleteDbVoter = function (voterId) {
+    if (!isFeatureEnabled('voter_edit_delete')) {
+        showToast('आपके लाइसेंस संस्करण में मतदाता डिलीट सुविधा प्रतिबंधित है।', 'error');
+        return;
+    }
     showDeleteConfirmModal({
         title: 'मतदाता रिकॉर्ड हटाएं',
         subtitle: `मतदाता ID: #${voterId}`,
@@ -5008,6 +5069,10 @@ window.deleteDbVoter = function (voterId) {
 // =============================================================================
 
 window.openDbAddModal = function () {
+    if (!isFeatureEnabled('voter_edit_delete')) {
+        showToast('आपके लाइसेंस संस्करण में नया मतदाता जोड़ने की सुविधा प्रतिबंधित है।', 'error');
+        return;
+    }
     const modal = document.getElementById('dbEditModal');
     if (!modal) return;
 
@@ -5033,7 +5098,7 @@ window.openDbAddModal = function () {
 
     const casteSelect = document.getElementById('dbEditCaste');
     const muslimSelect = document.getElementById('dbEditMuslim');
-    if (isOperatorUser()) {
+    if (isCasteHidden()) {
         if (casteSelect) casteSelect.closest('.form-group').style.display = 'none';
         if (muslimSelect) muslimSelect.closest('.form-group').style.display = 'none';
     } else {
@@ -5063,6 +5128,10 @@ window.openDbAddModal = function () {
 };
 
 window.openDbEditModal = async function (voterId) {
+    if (!isFeatureEnabled('voter_edit_delete')) {
+        showToast('आपके लाइसेंस संस्करण में मतदाता विवरण एडिट सुविधा प्रतिबंधित है।', 'error');
+        return;
+    }
     const modal = document.getElementById('dbEditModal');
     if (!modal) return;
 
@@ -5094,7 +5163,7 @@ window.openDbEditModal = async function (voterId) {
         // Caste and Community
         const casteSelect = document.getElementById('dbEditCaste');
         const muslimSelect = document.getElementById('dbEditMuslim');
-        if (isOperatorUser()) {
+        if (isCasteHidden()) {
             if (casteSelect) casteSelect.closest('.form-group').style.display = 'none';
             if (muslimSelect) muslimSelect.closest('.form-group').style.display = 'none';
         } else {
@@ -5224,6 +5293,7 @@ async function handleSaveDbVoter(e) {
 let privacySettingsCache = null;
 
 async function checkPrivacyStatus() {
+    if (!isFeatureEnabled('privacy_control')) return;
     try {
         const res = await fetch('/api/admin/privacy-settings');
         if (!res.ok) return;
@@ -5244,6 +5314,10 @@ async function checkPrivacyStatus() {
 }
 
 async function openPrivacyModal() {
+    if (!isFeatureEnabled('privacy_control')) {
+        showToast('आपके लाइसेंस संस्करण में ऑनलाइन सर्च गोपनीयता नियंत्रण प्रतिबंधित है।', 'error');
+        return;
+    }
     if (isOperatorUser()) {
         showToast('पहुँच अस्वीकृत: ऑनलाइन सर्च गोपनीयता नियंत्रण केवल मुख्य एडमिन के लिए सुरक्षित है।', 'error');
         return;
@@ -5797,6 +5871,7 @@ function toggleAnalyticsVisibility() {
 async function initAdminAuth() {
     let user = null;
     try {
+        await loadLicenseCapabilities(true);
         user = window.VoterAuth ? await window.VoterAuth.checkMe() : null;
     } catch (e) {
         user = null;
@@ -5815,12 +5890,20 @@ function applyAdminAuthState(user) {
 
         updateAdminAuthUI(user);
         applyOperatorRoleRestrictions(user);
+        applyLicenseRestrictionsUI(user);
         checkEngineHealth();
         fetchDbStats();
-        checkPrivacyStatus();
+        if (isFeatureEnabled('privacy_control')) {
+            checkPrivacyStatus();
+        }
         switchTab('dashboard');
+        if (typeof fetchForm6CountsBadge === 'function') {
+            fetchForm6CountsBadge();
+        }
         if (user.role === 'admin') {
-            fetchPendingEditsCounts();
+            if (isFeatureEnabled('operator_edits_review')) {
+                fetchPendingEditsCounts();
+            }
             if (elements.usersView && elements.usersView.style.display !== 'none') {
                 loadUsersList();
             }
@@ -5839,31 +5922,155 @@ function applyAdminAuthState(user) {
     lucide.createIcons();
 }
 
+function applyLicenseRestrictionsUI(user) {
+    const activeUser = user || (window.VoterAuth ? window.VoterAuth.getUser() : null);
+    const isOp = Boolean(activeUser && activeUser.role === 'operator') || isOperatorUser();
+    const isSuper = typeof isSuperAdminUser === 'function' ? isSuperAdminUser() : false;
+    const isFull = isLicenseFullEdition();
+
+    const allowPdfScan = isFeatureEnabled('pdf_scan');
+    const allowFont = isFeatureEnabled('handwritten_font');
+    const allowSpotCheck = isFeatureEnabled('spot_check');
+    const hideCaste = isCasteHidden();
+    const allowDemographics = isFeatureEnabled('demographics') && !hideCaste;
+    const allowRecompute = isFeatureEnabled('recompute_caste');
+    const allowPrivacy = isFeatureEnabled('privacy_control');
+    const allowBulkPart = isFeatureEnabled('bulk_update_part');
+    const allowEditDelete = isFeatureEnabled('voter_edit_delete');
+    const allowPendingEdits = isFeatureEnabled('operator_edits_review');
+    const allowStreetSurvey = isFeatureEnabled('street_survey');
+    const allowPanchayat = isFeatureEnabled('panchayat_comparison');
+
+    // 1. PDF Scan <-> Database Upload Replacement
+    const tabConv = document.getElementById('tabConverterBtn');
+    if (tabConv) tabConv.style.display = allowPdfScan ? '' : 'none';
+    const mobConv = document.getElementById('mBottomBtnConverter');
+    if (mobConv) mobConv.style.display = allowPdfScan ? '' : 'none';
+    const qaPdf = document.getElementById('qaPdfScanCard');
+    if (qaPdf) qaPdf.style.display = allowPdfScan ? '' : 'none';
+    const convView = document.getElementById('converterView');
+    if (convView && !allowPdfScan) convView.style.display = 'none';
+
+    const showDbUpload = !allowPdfScan && !isOp;
+    const tabDbUp = document.getElementById('tabDbUploadBtn');
+    if (tabDbUp) tabDbUp.style.display = showDbUpload ? '' : 'none';
+    const mobDbUp = document.getElementById('mBottomBtnDbUpload');
+    if (mobDbUp) mobDbUp.style.display = showDbUpload ? '' : 'none';
+    const qaDbUp = document.getElementById('qaDbUploadCard');
+    if (qaDbUp) qaDbUp.style.display = showDbUpload ? '' : 'none';
+
+    // 2. Handwritten Font Studio
+    const fontNavBtn = document.getElementById('btnOpenFontStudioNav');
+    if (fontNavBtn) fontNavBtn.style.display = (isSuper && allowFont) ? 'inline-flex' : 'none';
+    const mobFontBtn = document.getElementById('mobileFontStudioBtn');
+    if (mobFontBtn) mobFontBtn.style.display = (isSuper && allowFont) ? 'inline-flex' : 'none';
+
+    // 3. Spot-Check
+    const hdrSpot = document.getElementById('headerSpotCheckBtn');
+    if (hdrSpot) hdrSpot.style.display = allowSpotCheck ? 'inline-flex' : 'none';
+    const mobSpot = document.getElementById('mobileSpotCheckBtn');
+    if (mobSpot) mobSpot.style.display = allowSpotCheck ? '' : 'none';
+
+    // 4. Caste & Religion
+    const dashHindu = document.getElementById('dashHinduVoters')?.closest('.dash-stat-card');
+    if (dashHindu) dashHindu.style.display = hideCaste ? 'none' : '';
+    const dashMuslim = document.getElementById('dashMuslimVoters')?.closest('.dash-stat-card');
+    if (dashMuslim) dashMuslim.style.display = hideCaste ? 'none' : '';
+    const dashTip = document.querySelector('.dashboard-tip-banner');
+    if (dashTip) dashTip.style.display = hideCaste ? 'none' : '';
+    document.querySelectorAll('.part-analytics-table th.col-caste-stat').forEach(th => {
+        th.style.display = (hideCaste || !allowDemographics) ? 'none' : '';
+    });
+
+    const hinduStatCard = elements.dbStatHindu?.closest('.stat-card');
+    if (hinduStatCard) hinduStatCard.style.display = hideCaste ? 'none' : '';
+    const muslimStatCard = elements.dbStatMuslim?.closest('.stat-card');
+    if (muslimStatCard) muslimStatCard.style.display = hideCaste ? 'none' : '';
+    const casteFilterCol = elements.dbCasteSelect?.closest('.filter-col');
+    if (casteFilterCol) casteFilterCol.style.display = hideCaste ? 'none' : '';
+    const muslimFilterCol = elements.dbMuslimSelect?.closest('.filter-col');
+    if (muslimFilterCol) muslimFilterCol.style.display = hideCaste ? 'none' : '';
+    const dbPrintCasteWrap = document.getElementById('dbPrintCasteWrap');
+    if (dbPrintCasteWrap) dbPrintCasteWrap.style.display = hideCaste ? 'none' : 'flex';
+    const printOptShowCaste = document.getElementById('printOptShowCaste');
+    if (printOptShowCaste && hideCaste) printOptShowCaste.checked = false;
+    if (hideCaste && typeof hideGlobalCasteTooltip === 'function') hideGlobalCasteTooltip();
+
+    // 5. Demographics & Caste Analytics
+    const casteNavBtn = document.getElementById('navCasteAnalyticsBtn');
+    if (casteNavBtn) casteNavBtn.style.display = (!isOp && allowDemographics) ? '' : 'none';
+    const dbAnalyticsSection = document.getElementById('dbAnalyticsSection');
+    if (dbAnalyticsSection) dbAnalyticsSection.style.display = (!isOp && allowDemographics) ? '' : 'none';
+
+    // 6. Recompute Caste
+    const dbRecomp = document.getElementById('dbRecomputeCastesBtn');
+    if (dbRecomp) dbRecomp.style.display = (!isOp && allowRecompute) ? 'inline-flex' : 'none';
+
+    // 7. Privacy Control
+    const dbPriv = document.getElementById('dbPrivacyControlBtn');
+    if (dbPriv) dbPriv.style.display = (!isOp && allowPrivacy) ? 'inline-flex' : 'none';
+
+    // 8. Bulk Update Assembly & Part No
+    const bulkSection = document.querySelector('.bulk-update-section');
+    if (bulkSection) bulkSection.style.display = allowBulkPart ? '' : 'none';
+
+    // 9. Voter Add / Edit / Delete
+    if (elements.openDbAddModalBtn) elements.openDbAddModalBtn.style.display = allowEditDelete ? 'flex' : 'none';
+    const dbBulkActionBtn = document.getElementById('dbBulkActionBtn');
+    if (dbBulkActionBtn) dbBulkActionBtn.style.display = (!isOp && allowEditDelete) ? '' : 'none';
+    const dbDelSelBtn = document.getElementById('dbDeleteSelectedBtn');
+    if (dbDelSelBtn) dbDelSelBtn.style.display = allowEditDelete ? '' : 'none';
+
+    // 10. Operator Edits Review
+    if (elements.tabPendingEditsBtn) {
+        elements.tabPendingEditsBtn.style.display = (!isOp && allowPendingEdits) ? '' : 'none';
+    }
+    const pendView = document.getElementById('pendingEditsView');
+    if (pendView && !allowPendingEdits) pendView.style.display = 'none';
+
+    // 11. Street Survey Audit
+    const streetBtn = document.getElementById('tabStreetAuditBtn');
+    if (streetBtn) streetBtn.style.display = (isSuper && allowStreetSurvey) ? '' : 'none';
+    const mobStreet = document.getElementById('mBottomBtnStreetAudit');
+    if (mobStreet) mobStreet.style.display = (isSuper && allowStreetSurvey) ? '' : 'none';
+    const streetView = document.getElementById('streetAuditView');
+    if (streetView && (!isSuper || !allowStreetSurvey)) streetView.style.display = 'none';
+
+    // 12. Panchayat / Nikay Comparison
+    const pTab = document.getElementById('tabPanchayatBtn');
+    if (pTab) pTab.style.display = allowPanchayat ? '' : 'none';
+    const mobP = document.getElementById('mBottomBtnPanchayat');
+    if (mobP) mobP.style.display = allowPanchayat ? '' : 'none';
+    const pView = document.getElementById('panchayatView');
+    if (pView && !allowPanchayat) pView.style.display = 'none';
+}
+
 function applyOperatorRoleRestrictions(user) {
     const isOp = Boolean(user && user.role === 'operator');
     const isSuper = typeof isSuperAdminUser === 'function' ? isSuperAdminUser() : true;
+    const hideCaste = isOp || !isFeatureEnabled('caste_religion');
 
     // 1. Navigation tabs
     if (elements.tabUsersBtn) elements.tabUsersBtn.style.display = isOp ? 'none' : '';
     const auditBtn = document.getElementById('tabAuditBtn');
     if (auditBtn) auditBtn.style.display = isOp ? 'none' : '';
     const casteNavBtn = document.getElementById('navCasteAnalyticsBtn');
-    if (casteNavBtn) casteNavBtn.style.display = isOp ? 'none' : '';
-    if (elements.tabPendingEditsBtn) elements.tabPendingEditsBtn.style.display = isOp ? 'none' : '';
+    if (casteNavBtn) casteNavBtn.style.display = (hideCaste || !isFeatureEnabled('demographics')) ? 'none' : '';
+    if (elements.tabPendingEditsBtn) elements.tabPendingEditsBtn.style.display = (isOp || !isFeatureEnabled('operator_edits_review')) ? 'none' : '';
 
     // Super-Admin Exclusivity: Nagar Panchayat Street & House Match is strictly for 'harshsamrat' only!
     const streetAuditBtn = document.getElementById('tabStreetAuditBtn');
-    if (streetAuditBtn) streetAuditBtn.style.display = isSuper ? '' : 'none';
+    if (streetAuditBtn) streetAuditBtn.style.display = (isSuper && isFeatureEnabled('street_survey')) ? '' : 'none';
     const streetAuditView = document.getElementById('streetAuditView');
-    if (streetAuditView && !isSuper) streetAuditView.style.display = 'none';
+    if (streetAuditView && (!isSuper || !isFeatureEnabled('street_survey'))) streetAuditView.style.display = 'none';
 
     // Super-User Exclusivity: "🚀 नया अपडेट पब्लिश करें" is available to administrators
     const pubNavBtn = document.getElementById('btnOpenPublisherNav');
     if (pubNavBtn) pubNavBtn.style.display = isSuper ? 'inline-flex' : 'none';
     const fontNavBtn = document.getElementById('btnOpenFontStudioNav');
-    if (fontNavBtn) fontNavBtn.style.display = isSuper ? 'inline-flex' : 'none';
+    if (fontNavBtn) fontNavBtn.style.display = (isSuper && isFeatureEnabled('handwritten_font')) ? 'inline-flex' : 'none';
     const mobFontBtn = document.getElementById('mobileFontStudioBtn');
-    if (mobFontBtn) mobFontBtn.style.display = isSuper ? 'inline-flex' : 'none';
+    if (mobFontBtn) mobFontBtn.style.display = (isSuper && isFeatureEnabled('handwritten_font')) ? 'inline-flex' : 'none';
     const qaPubCard = document.getElementById('qaGitPublishCard');
     if (qaPubCard) qaPubCard.style.display = isSuper ? '' : 'none';
 
@@ -5876,54 +6083,55 @@ function applyOperatorRoleRestrictions(user) {
     const dbRestoreBtn = document.getElementById('dbRestoreBtn');
     if (dbRestoreBtn) dbRestoreBtn.style.display = isOp ? 'none' : 'inline-flex';
     const dbPrivBtn = document.getElementById('dbPrivacyControlBtn');
-    if (dbPrivBtn) dbPrivBtn.style.display = isOp ? 'none' : 'inline-flex';
+    if (dbPrivBtn) dbPrivBtn.style.display = (!isOp && isFeatureEnabled('privacy_control')) ? 'inline-flex' : 'none';
     const dbRecompBtn = document.getElementById('dbRecomputeCastesBtn');
-    if (dbRecompBtn) dbRecompBtn.style.display = isOp ? 'none' : 'inline-flex';
-    if (elements.dbClearBtn) elements.dbClearBtn.style.display = isOp ? 'none' : '';
+    if (dbRecompBtn) dbRecompBtn.style.display = (!isOp && isFeatureEnabled('recompute_caste')) ? 'inline-flex' : 'none';
+    if (elements.dbClearBtn) elements.dbClearBtn.style.display = (isOp || !isFeatureEnabled('voter_edit_delete')) ? 'none' : '';
     if (elements.dbRestoreBtn) elements.dbRestoreBtn.style.display = isOp ? 'none' : 'inline-flex';
-    if (elements.dbPrivacyControlBtn) elements.dbPrivacyControlBtn.style.display = isOp ? 'none' : 'inline-flex';
-    if (elements.dbRecomputeCastesBtn) elements.dbRecomputeCastesBtn.style.display = isOp ? 'none' : 'inline-flex';
+    if (elements.dbPrivacyControlBtn) elements.dbPrivacyControlBtn.style.display = (!isOp && isFeatureEnabled('privacy_control')) ? 'inline-flex' : 'none';
+    if (elements.dbRecomputeCastesBtn) elements.dbRecomputeCastesBtn.style.display = (!isOp && isFeatureEnabled('recompute_caste')) ? 'inline-flex' : 'none';
     if (elements.dbRenameCurrentBtn) elements.dbRenameCurrentBtn.style.display = isOp ? 'none' : '';
     if (elements.manageDbsBtn) elements.manageDbsBtn.style.display = isOp ? 'none' : '';
 
-    // Allow Operator to add/edit voters (these will be staged for Admin approval)
-    if (elements.openDbAddModalBtn) elements.openDbAddModalBtn.style.display = '';
+    // Allow Operator to add/edit voters ONLY when voter_edit_delete feature is enabled
+    const allowEditDel = isFeatureEnabled('voter_edit_delete');
+    if (elements.openDbAddModalBtn) elements.openDbAddModalBtn.style.display = allowEditDel ? '' : 'none';
     const dbBulkActionBtn = document.getElementById('dbBulkActionBtn');
-    if (dbBulkActionBtn) dbBulkActionBtn.style.display = isOp ? 'none' : '';
+    if (dbBulkActionBtn) dbBulkActionBtn.style.display = (isOp || !allowEditDel) ? 'none' : '';
 
     // 3. Database Caste and Community Analytics & Filters
     const dbAnalyticsSection = document.getElementById('dbAnalyticsSection');
-    if (dbAnalyticsSection) dbAnalyticsSection.style.display = isOp ? 'none' : '';
+    if (dbAnalyticsSection) dbAnalyticsSection.style.display = (hideCaste || !isFeatureEnabled('demographics')) ? 'none' : '';
 
     const hinduStatCard = elements.dbStatHindu?.closest('.stat-card');
-    if (hinduStatCard) hinduStatCard.style.display = isOp ? 'none' : '';
+    if (hinduStatCard) hinduStatCard.style.display = hideCaste ? 'none' : '';
     const muslimStatCard = elements.dbStatMuslim?.closest('.stat-card');
-    if (muslimStatCard) muslimStatCard.style.display = isOp ? 'none' : '';
+    if (muslimStatCard) muslimStatCard.style.display = hideCaste ? 'none' : '';
 
     const casteFilterCol = elements.dbCasteSelect?.closest('.filter-col');
-    if (casteFilterCol) casteFilterCol.style.display = isOp ? 'none' : '';
+    if (casteFilterCol) casteFilterCol.style.display = hideCaste ? 'none' : '';
     const muslimFilterCol = elements.dbMuslimSelect?.closest('.filter-col');
-    if (muslimFilterCol) muslimFilterCol.style.display = isOp ? 'none' : '';
+    if (muslimFilterCol) muslimFilterCol.style.display = hideCaste ? 'none' : '';
 
     // 4. Upload Preview filters & stats
     if (elements.converterMuslimFilter) {
         const filterGroup = elements.converterMuslimFilter.closest('.filter-group') || elements.converterMuslimFilter.parentElement;
-        if (filterGroup) filterGroup.style.display = isOp ? 'none' : '';
+        if (filterGroup) filterGroup.style.display = hideCaste ? 'none' : '';
     }
     const statMuslimCard = elements.statMuslimVoters?.closest('.stat-card');
-    if (statMuslimCard) statMuslimCard.style.display = isOp ? 'none' : '';
+    if (statMuslimCard) statMuslimCard.style.display = hideCaste ? 'none' : '';
     const statHinduCard = elements.statHinduVoters?.closest('.stat-card');
-    if (statHinduCard) statHinduCard.style.display = isOp ? 'none' : '';
+    if (statHinduCard) statHinduCard.style.display = hideCaste ? 'none' : '';
 
     // 5. Dashboard Quick Action & Stats
     const qaUsers = document.getElementById('qaCreateUserCard');
     if (qaUsers) qaUsers.style.display = isOp ? 'none' : '';
     const dashHindu = document.getElementById('dashHinduVoters')?.closest('.dash-stat-card');
-    if (dashHindu) dashHindu.style.display = isOp ? 'none' : '';
+    if (dashHindu) dashHindu.style.display = hideCaste ? 'none' : '';
     const dashMuslim = document.getElementById('dashMuslimVoters')?.closest('.dash-stat-card');
-    if (dashMuslim) dashMuslim.style.display = isOp ? 'none' : '';
+    if (dashMuslim) dashMuslim.style.display = hideCaste ? 'none' : '';
     const dashTip = document.querySelector('.dashboard-tip-banner');
-    if (dashTip && isOp) dashTip.style.display = 'none';
+    if (dashTip && hideCaste) dashTip.style.display = 'none';
 
     // 6. Global tooltip safety
     if (isOp) {
@@ -5997,7 +6205,7 @@ async function handleAdminGateLoginSubmit(e) {
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = `<i data-lucide="loader" class="spin"></i> सत्यापन हो रहा है...`;
-        lucide.createIcons();
+        if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
     }
 
     try {
@@ -6024,7 +6232,7 @@ async function handleAdminGateLoginSubmit(e) {
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = `<i data-lucide="log-in" style="width: 18px; height: 18px;"></i> <span>एडमिन / ऑपरेटर लॉगिन करें</span>`;
-            lucide.createIcons();
+            if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
         }
     }
 }
@@ -6680,7 +6888,7 @@ async function loadPartAnalytics() {
         const tbody = document.getElementById('partAnalyticsBody');
         if (!tbody) return;
 
-        const isOp = isOperatorUser();
+        const isOp = isCasteHidden() || !isFeatureEnabled('demographics');
         // Hide/show table headers with class col-caste-stat
         document.querySelectorAll('.part-analytics-table th.col-caste-stat').forEach(th => {
             th.style.display = isOp ? 'none' : '';
@@ -6776,11 +6984,15 @@ async function loadAuditLog() {
         } else {
             tbody.innerHTML = data.logs.map((log, i) => {
                 const actionClass = log.action.includes('delete') || log.action.includes('clear') ? 'action-delete' :
-                    log.action.includes('update') ? 'action-update' :
+                    log.action.includes('update') || log.action === 'search_voter' ? 'action-update' :
                         log.action.includes('backup') ? 'action-backup' :
-                            log.action.includes('restore') ? 'action-restore' : 'action-update';
+                            log.action.includes('restore') || log.action === 'family_view' ? 'action-restore' :
+                                log.action === 'search_not_found' ? 'action-delete' : 'action-update';
 
                 const actionLabels = {
+                    'family_view': '👨‍👩‍👧‍👦 परिवार देखा',
+                    'search_voter': '🔍 मतदाता खोज',
+                    'search_not_found': '❌ खोज (नहीं मिले)',
                     'update_voter': '✏️ अपडेट',
                     'delete_voter': '🗑️ हटाया',
                     'delete_batch': '🗑️ बैच डिलीट',
@@ -6791,13 +7003,21 @@ async function loadAuditLog() {
                 };
 
                 const ts = log.timestamp ? new Date(log.timestamp).toLocaleString('hi-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+                const dbMatch = String(log.details || '').match(/DB:\s*([^\s•|]+)/);
+                const logDbId = dbMatch ? dbMatch[1] : '';
+                const famBtn = log.target_id
+                    ? `<button type="button" class="btn-secondary" style="padding:2px 8px; font-size:0.72rem; margin-left:6px; background:#EEF2FF; color:#3730A3; border:1px solid #C7D2FE;" onclick="window.openDbVoterFamilyModal(${Number(log.target_id)}, '${_escapeAuditHtml(logDbId)}')">👨‍👩‍👧‍👦 परिवार</button>`
+                    : '';
+                const reBtn = (log.action === 'search_not_found' || log.action === 'search_voter')
+                    ? `<button type="button" class="btn-secondary" style="padding:2px 8px; font-size:0.72rem; margin-left:4px; background:#ECFEFF; color:#0E7490; border:1px solid #A5F3FC;" onclick="window.openAuditReSearchFromDetails('${_escapeAuditHtml(log.details || '')}')">✏️ पुनः खोज</button>`
+                    : '';
 
                 return `<tr>
                     <td>${(data.page - 1) * data.limit + i + 1}</td>
                     <td><span class="audit-action-badge ${actionClass}">${actionLabels[log.action] || log.action}</span></td>
-                    <td style="font-size: 0.82rem; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${log.details || ''}">${log.details || '-'}</td>
-                    <td>${log.target_id || '-'}</td>
-                    <td>${log.username || 'admin'}</td>
+                    <td style="font-size: 0.82rem; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${_escapeAuditHtml(log.details || '')}">${_escapeAuditHtml(log.details || '-')}${reBtn}</td>
+                    <td style="white-space:nowrap;">${log.target_id || '-'}${famBtn}</td>
+                    <td>${_escapeAuditHtml(log.username || 'admin')}</td>
                     <td style="font-size: 0.82rem; color: #64748b;">${ts}</td>
                 </tr>`;
             }).join('');
@@ -7803,17 +8023,23 @@ window.switchCampaignAuditStatus = function(status) {
     const btnAll = document.getElementById('auditTabAll');
     const btnFound = document.getElementById('auditTabFound');
     const btnNot = document.getElementById('auditTabNotFound');
-    [btnAll, btnFound, btnNot].forEach(b => {
+    const btnFam = document.getElementById('auditTabFamilyView');
+    [btnAll, btnFound, btnNot, btnFam].forEach(b => {
         if (!b) return;
         b.className = 'btn-secondary';
         b.style.background = '';
         b.style.color = '';
     });
-    const activeBtn = status === 'found' ? btnFound : (status === 'not_found' ? btnNot : btnAll);
+    const activeBtn = status === 'found'
+        ? btnFound
+        : (status === 'not_found' ? btnNot : (status === 'family_view' ? btnFam : btnAll));
     if (activeBtn) {
         activeBtn.className = 'btn-primary';
         if (status === 'not_found') {
             activeBtn.style.background = '#DC2626';
+            activeBtn.style.color = '#FFFFFF';
+        } else if (status === 'family_view') {
+            activeBtn.style.background = '#7E22CE';
             activeBtn.style.color = '#FFFFFF';
         }
     }
@@ -7862,6 +8088,9 @@ function _escapeAuditHtml(str) {
         .replace(/"/g, '&quot;');
 }
 
+window._campaignAuditLogsCache = [];
+window._campaignAuditNfCache = [];
+
 function renderCampaignAuditLogs(data) {
     const stats = data.stats || {};
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = String(val ?? 0); };
@@ -7869,17 +8098,20 @@ function renderCampaignAuditLogs(data) {
     setTxt('auditStatFound', stats.found_count || 0);
     setTxt('auditStatNotFound', stats.not_found_count || 0);
     setTxt('auditStatSearchers', stats.unique_searchers || 0);
+    setTxt('auditStatFamilyViews', stats.family_views_count || 0);
 
     // Render Not-Found Summary Box when viewing Not-Found tab (or if any not-found exist and filter is not 'found')
     const nfBox = document.getElementById('campaignAuditNotFoundSummaryBox');
     const nfList = data.not_found_summary || [];
+    window._campaignAuditNfCache = nfList;
     if (nfBox) {
         if (_campaignAuditState.status === 'not_found' && nfList.length > 0) {
-            const nfPills = nfList.slice(0, 20).map(item => `
+            const nfPills = nfList.slice(0, 20).map((item, idx) => `
                 <div style="display:inline-flex; align-items:center; gap:6px; background:#FFFFFF; border:1px solid #FCA5A5; border-radius:8px; padding:5px 10px; font-size:0.78rem; color:#7F1D1D;">
                     <strong>${_escapeAuditHtml(item.query_summary || item.query_name)}</strong>
                     <span style="background:#FEE2E2; color:#991B1B; padding:1px 6px; border-radius:999px; font-weight:800; font-size:0.7rem;">${item.search_count} बार</span>
                     ${item.searchers ? `<span style="color:#64748B; font-size:0.7rem;">(${_escapeAuditHtml(item.searchers)})</span>` : ''}
+                    <button type="button" onclick="window.openAuditReSearchModal(window._campaignAuditNfCache[${idx}])" style="background:#ECFEFF; color:#0E7490; border:1px solid #A5F3FC; border-radius:6px; padding:2px 7px; font-size:0.7rem; font-weight:700; cursor:pointer;">✏️ पुनः खोजें</button>
                 </div>
             `).join('');
             nfBox.innerHTML = `
@@ -7896,11 +8128,12 @@ function renderCampaignAuditLogs(data) {
 
     const container = document.getElementById('campaignAuditTableContainer');
     const logs = data.logs || [];
+    window._campaignAuditLogsCache = logs;
     if (!logs.length) {
         container.innerHTML = `<div style="padding:24px; text-align:center; color:#64748B; font-size:0.88rem;">अभी इस फ़िल्टर में कोई अभियान खोज रिकॉर्ड उपलब्ध नहीं है।</div>`;
     } else {
         let rowsHtml = '';
-        logs.forEach(item => {
+        logs.forEach((item, logIdx) => {
             const dtStr = item.searched_at
                 ? new Date(item.searched_at).toLocaleString('hi-IN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
                 : '--';
@@ -7909,28 +8142,49 @@ function renderCampaignAuditLogs(data) {
             const qSummary = _escapeAuditHtml(item.query_summary || '--');
 
             let resultCell = '';
-            if (item.status === 'found') {
-                const mvBadges = (item.matched_voters || []).slice(0, 5).map(mv => `
-                    <div style="background:#F0FDF4; border:1px solid #BBF7D0; border-radius:6px; padding:4px 8px; margin-bottom:4px; font-size:0.76rem; color:#14532D;">
-                        <strong>${_escapeAuditHtml(mv.name)}</strong>
-                        <span style="color:#475569;">(${_escapeAuditHtml(mv.relation_type || 'पिता')}: ${_escapeAuditHtml(mv.relation_name || '-')})</span>
-                        <div style="font-size:0.7rem; color:#047857;">
-                            क्र०: <strong>${mv.serial_no || '-'}</strong> | भाग: <strong>${_escapeAuditHtml(mv.part_no || '-')}</strong> | EPIC: <strong style="font-family:monospace;">${_escapeAuditHtml(mv.epic_no || '-')}</strong>
+            if (item.status === 'found' || item.status === 'family_view') {
+                const isFam = item.status === 'family_view';
+                const cardBg = isFam ? '#FAF5FF' : '#F0FDF4';
+                const cardBdr = isFam ? '#D8B4FE' : '#BBF7D0';
+                const cardTxt = isFam ? '#581C87' : '#14532D';
+                const mvBadges = (item.matched_voters || []).slice(0, 5).map((mv, mvIdx) => `
+                    <div style="background:${cardBg}; border:1px solid ${cardBdr}; border-radius:6px; padding:5px 8px; margin-bottom:4px; font-size:0.76rem; color:${cardTxt}; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <div>
+                            <strong>${_escapeAuditHtml(mv.name)}</strong>
+                            ${mv.is_anchor ? '<span style="background:#7E22CE; color:#fff; padding:0 5px; border-radius:4px; font-size:0.65rem; font-weight:800; margin-left:4px;">मुख्य</span>' : ''}
+                            <span style="color:#475569;">(${_escapeAuditHtml(mv.relation_type || 'पिता')}: ${_escapeAuditHtml(mv.relation_name || '-')})</span>
+                            <div style="font-size:0.7rem; color:${isFam ? '#6B21A8' : '#047857'};">
+                                क्र०: <strong>${mv.serial_no || '-'}</strong> | भाग: <strong>${_escapeAuditHtml(mv.part_no || '-')}</strong> | EPIC: <strong style="font-family:monospace;">${_escapeAuditHtml(mv.epic_no || '-')}</strong>
+                            </div>
                         </div>
+                        <button type="button" onclick="window.openAuditVoterFamily(${logIdx}, ${mvIdx})" style="background:#EEF2FF; color:#3730A3; border:1px solid #C7D2FE; border-radius:6px; padding:4px 8px; font-size:0.71rem; font-weight:800; cursor:pointer; white-space:nowrap;">
+                            👨‍👩‍👧‍👦 परिवार के वोट
+                        </button>
                     </div>
                 `).join('');
                 const extraMore = item.total_matches > 5
-                    ? `<div style="font-size:0.72rem; color:#059669; font-weight:700;">+ ${item.total_matches - 5} और मतदाता मिले (कुल ${item.total_matches})</div>`
+                    ? `<div style="font-size:0.72rem; color:${isFam ? '#7E22CE' : '#059669'}; font-weight:700;">+ ${item.total_matches - 5} और सदस्य/मतदाता (कुल ${item.total_matches})</div>`
                     : '';
+                const statusBadge = isFam
+                    ? `<span style="background:#F3E8FF; color:#6B21A8; font-weight:800; font-size:0.72rem; padding:2px 8px; border-radius:999px;">👨‍👩‍👧‍👦 परिवार देखा (${item.total_matches} सदस्य)</span>`
+                    : `<span style="background:#DCFCE7; color:#166534; font-weight:800; font-size:0.72rem; padding:2px 8px; border-radius:999px;">✅ ${item.total_matches} मतदाता मिले</span>`;
                 resultCell = `
-                    <div style="margin-bottom:4px;"><span style="background:#DCFCE7; color:#166534; font-weight:800; font-size:0.72rem; padding:2px 8px; border-radius:999px;">✅ ${item.total_matches} मतदाता मिले</span></div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+                        ${statusBadge}
+                        <button type="button" onclick="window.openAuditReSearchModal(window._campaignAuditLogsCache[${logIdx}])" style="background:#ECFEFF; color:#0E7490; border:1px solid #A5F3FC; border-radius:6px; padding:2px 8px; font-size:0.71rem; font-weight:700; cursor:pointer;">✏️ बदलकर पुनः खोजें</button>
+                    </div>
                     ${mvBadges}${extraMore}
                 `;
             } else {
                 resultCell = `
-                    <span style="display:inline-block; background:#FEE2E2; color:#991B1B; border:1px solid #FCA5A5; font-weight:800; font-size:0.75rem; padding:4px 10px; border-radius:8px;">
-                        ❌ सूची में नहीं मिला
-                    </span>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span style="display:inline-block; background:#FEE2E2; color:#991B1B; border:1px solid #FCA5A5; font-weight:800; font-size:0.75rem; padding:4px 10px; border-radius:8px;">
+                            ❌ सूची में नहीं मिला
+                        </span>
+                        <button type="button" onclick="window.openAuditReSearchModal(window._campaignAuditLogsCache[${logIdx}])" style="background:#0F766E; color:#FFFFFF; border:none; border-radius:7px; padding:5px 10px; font-size:0.74rem; font-weight:800; cursor:pointer;">
+                            ✏️ बदलकर पुनः खोजें
+                        </button>
+                    </div>
                 `;
             }
 
@@ -7948,7 +8202,7 @@ function renderCampaignAuditLogs(data) {
                     <td style="padding:8px 10px;">
                         <div style="font-size:0.8rem; font-weight:700; color:#1E293B; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:5px 8px;">${qSummary}</div>
                     </td>
-                    <td style="padding:8px 10px; min-width:250px;">${resultCell}</td>
+                    <td style="padding:8px 10px; min-width:270px;">${resultCell}</td>
                 </tr>
             `;
         });
@@ -7960,7 +8214,7 @@ function renderCampaignAuditLogs(data) {
                         <th style="padding:8px 10px;">समय / कोड</th>
                         <th style="padding:8px 10px;">खोजी (नाम व मोबाइल)</th>
                         <th style="padding:8px 10px;">खोजा गया विवरण</th>
-                        <th style="padding:8px 10px;">परिणाम / मिला मतदाता</th>
+                        <th style="padding:8px 10px;">परिणाम / कार्रवाई (परिवार व पुनः खोज)</th>
                     </tr>
                 </thead>
                 <tbody>${rowsHtml}</tbody>
@@ -7981,6 +8235,222 @@ function renderCampaignAuditLogs(data) {
         `;
     }
 }
+
+window.openAuditVoterFamily = async function(logIdx, mvIdx) {
+    const item = (window._campaignAuditLogsCache || [])[logIdx];
+    const mv = item && (item.matched_voters || [])[mvIdx];
+    if (!item || !mv) return;
+    const targetDbId = item.db_id || (typeof dbState !== 'undefined' && dbState.selectedDbId) || 'default';
+
+    if (mv.id) {
+        window.openDbVoterFamilyModal(mv.id, targetDbId);
+        return;
+    }
+
+    // Backward-compatible fallback for older audit rows without embedded voter id
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const params = new URLSearchParams({ limit: '10', db_id: targetDbId });
+        if (mv.epic_no) params.set('epic_no', mv.epic_no);
+        else if (mv.name) params.set('name', mv.name);
+        if (mv.part_no) params.set('part_no', mv.part_no);
+        if (mv.relation_name) params.set('relation_name', mv.relation_name);
+
+        const res = await fetchFn(`/api/database/search?${params.toString()}`);
+        const data = await res.json();
+        const recs = data.records || [];
+        const exact = recs.find(r =>
+            String(r.serial_no || '') === String(mv.serial_no || '') &&
+            String(r.part_no || '') === String(mv.part_no || '')
+        ) || recs[0];
+        if (!exact || !exact.id) {
+            showToast('यह मतदाता रिकॉर्ड डेटाबेस में सीधे पहचाना नहीं जा सका — कृपया "बदलकर पुनः खोजें" का उपयोग करें।', 'warning');
+            return;
+        }
+        window.openDbVoterFamilyModal(exact.id, targetDbId);
+    } catch (err) {
+        showToast('परिवार खोलने में त्रुटि: ' + err.message, 'error');
+    }
+};
+
+window.openAuditReSearchModal = async function(entry) {
+    const modal = document.getElementById('auditReSearchModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    const item = entry || {};
+
+    // Populate database dropdown
+    const dbSel = document.getElementById('auditRsDbSelect');
+    if (dbSel) {
+        const dbs = (typeof dbState !== 'undefined' && Array.isArray(dbState.allDatabases) && dbState.allDatabases.length)
+            ? dbState.allDatabases
+            : [{ id: item.db_id || 'default', name: item.db_name || item.db_id || 'Default Database' }];
+        dbSel.innerHTML = dbs.map(d => `<option value="${_escapeAuditHtml(d.id)}">${_escapeAuditHtml(d.name || d.id)}</option>`).join('');
+        const targetDb = item.db_id || (typeof dbState !== 'undefined' && dbState.selectedDbId) || dbs[0].id;
+        if (![...dbSel.options].some(o => o.value === targetDb) && targetDb) {
+            const opt = document.createElement('option');
+            opt.value = targetDb;
+            opt.textContent = item.db_name || targetDb;
+            dbSel.appendChild(opt);
+        }
+        dbSel.value = targetDb;
+        dbSel.dataset.origDbId = targetDb;
+        dbSel.onchange = function() {
+            const asmEl = document.getElementById('auditRsAssembly');
+            if (asmEl && this.value !== (this.dataset.origDbId || '')) {
+                asmEl.value = '';
+            }
+        };
+    }
+
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    setVal('auditRsName', item.query_name || '');
+    setVal('auditRsRelationName', item.query_relation_name || '');
+    setVal('auditRsEpic', item.query_epic || '');
+    setVal('auditRsPart', item.query_part_no || '');
+    setVal('auditRsHouse', item.query_house_no || '');
+    setVal('auditRsAssembly', item.assembly || '');
+    setVal('auditRsGender', (item.query_gender && item.query_gender !== '') ? item.query_gender : 'all');
+    setVal('auditRsMinAge', item.query_min_age || '');
+    setVal('auditRsMaxAge', item.query_max_age || '');
+
+    const resBox = document.getElementById('auditRsResultsContainer');
+    if (resBox) {
+        resBox.innerHTML = `<div style="padding:18px; text-align:center; color:#64748B; font-size:0.84rem;">नाम/पिता/भाग/मकान में आवश्यकतानुसार बदलाव करें और <strong>"परिवर्तित विवरण से पुनः खोजें"</strong> दबाएं।</div>`;
+    }
+    if (window.lucide) lucide.createIcons();
+    const nmEl = document.getElementById('auditRsName');
+    if (nmEl) setTimeout(() => nmEl.focus(), 100);
+};
+
+window.openAuditReSearchFromDetails = function(detailsStr) {
+    const txt = String(detailsStr || '');
+    const pick = (re) => {
+        const m = txt.match(re);
+        return m ? m[1].trim() : '';
+    };
+    const dbMatch = txt.match(/DB:\s*([^\s•|]+)/);
+    window.openAuditReSearchModal({
+        query_name: pick(/नाम:\s*([^|•]+)/) || pick(/खोज:\s*([^|•]+)/),
+        query_relation_name: pick(/पिता\/पति:\s*([^|•]+)/),
+        query_epic: pick(/EPIC:\s*([^|•\s]+)/),
+        query_part_no: pick(/भाग:\s*([^|•]+)/),
+        query_house_no: pick(/मकान:\s*([^|•]+)/),
+        db_id: dbMatch ? dbMatch[1] : ((typeof dbState !== 'undefined' && dbState.selectedDbId) || 'default'),
+    });
+};
+
+window.closeAuditReSearchModal = function() {
+    const modal = document.getElementById('auditReSearchModal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.tweakAuditReSearch = function(action) {
+    const nmEl = document.getElementById('auditRsName');
+    const relEl = document.getElementById('auditRsRelationName');
+    const partEl = document.getElementById('auditRsPart');
+    const houseEl = document.getElementById('auditRsHouse');
+    if (action === 'first_name_only' && nmEl && nmEl.value.trim()) {
+        nmEl.value = nmEl.value.trim().split(/\s+/)[0];
+    } else if (action === 'clear_part' && partEl) {
+        partEl.value = '';
+    } else if (action === 'clear_rel' && relEl) {
+        relEl.value = '';
+    } else if (action === 'clear_house' && houseEl) {
+        houseEl.value = '';
+    }
+};
+
+window.executeAuditReSearch = async function() {
+    const resBox = document.getElementById('auditRsResultsContainer');
+    if (!resBox) return;
+    const dbId = document.getElementById('auditRsDbSelect')?.value || 'default';
+    const nameVal = (document.getElementById('auditRsName')?.value || '').trim();
+    const relVal = (document.getElementById('auditRsRelationName')?.value || '').trim();
+    const epicVal = (document.getElementById('auditRsEpic')?.value || '').trim();
+    const partVal = (document.getElementById('auditRsPart')?.value || '').trim();
+    const houseVal = (document.getElementById('auditRsHouse')?.value || '').trim();
+    const asmVal = (document.getElementById('auditRsAssembly')?.value || '').trim();
+    const genVal = document.getElementById('auditRsGender')?.value || 'all';
+    const minAge = (document.getElementById('auditRsMinAge')?.value || '').trim();
+    const maxAge = (document.getElementById('auditRsMaxAge')?.value || '').trim();
+
+    if (!nameVal && !relVal && !epicVal && !partVal && !houseVal) {
+        showToast('खोजने के लिए कम से कम एक फ़ील्ड भरें।', 'warning');
+        return;
+    }
+
+    if (window._auditReSearchAbort) {
+        try { window._auditReSearchAbort.abort(); } catch (e) {}
+    }
+    const ctrl = new AbortController();
+    window._auditReSearchAbort = ctrl;
+
+    resBox.innerHTML = `<div style="padding:20px; text-align:center; color:#475569;">🔍 डेटाबेस में खोज जारी है...</div>`;
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const params = new URLSearchParams({ limit: '50', db_id: dbId });
+        if (nameVal) params.set('name', nameVal);
+        if (relVal) params.set('relation_name', relVal);
+        if (epicVal) params.set('epic_no', epicVal);
+        if (partVal) params.set('part_no', partVal);
+        if (houseVal) params.set('house_no', houseVal);
+        if (asmVal) params.set('assembly', asmVal);
+        if (genVal && genVal !== 'all') params.set('gender', genVal);
+        if (minAge) params.set('min_age', minAge);
+        if (maxAge) params.set('max_age', maxAge);
+
+        const res = await fetchFn(`/api/database/search?${params.toString()}`, { cache: 'no-store', signal: ctrl.signal });
+        const data = await res.json();
+        if (ctrl.signal.aborted) return;
+        const recs = data.records || [];
+        if (!res.ok) throw new Error(data.detail || data.error || 'खोज विफल रही');
+
+        if (!recs.length) {
+            resBox.innerHTML = `
+                <div style="padding:22px; text-align:center; color:#B91C1C; font-weight:700;">
+                    ❌ इस बदले हुए विवरण से भी कोई मतदाता नहीं मिला।
+                    <div style="font-size:0.78rem; color:#64748B; font-weight:500; margin-top:4px;">सुझाव: उपनाम हटाएं, केवल पहला नाम रखें, या भाग संख्या / पिता का नाम खाली करके खोजें।</div>
+                </div>`;
+            return;
+        }
+
+        const cardsHtml = recs.map(r => `
+            <div style="border:1px solid #CBD5E1; border-radius:9px; padding:10px 12px; background:#F8FAFC; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div>
+                    <div style="font-weight:800; color:#0F172A; font-size:0.9rem;">
+                        ${_escapeAuditHtml(r.name)}
+                        <span style="font-size:0.75rem; color:#475569; font-weight:600;">(${_escapeAuditHtml(r.age || '--')} व० • ${_escapeAuditHtml(r.gender || '--')})</span>
+                        ${r.is_deleted ? '<span style="background:#FEE2E2; color:#B91C1C; padding:1px 6px; border-radius:4px; font-size:0.68rem; font-weight:800;">विलोपित</span>' : ''}
+                    </div>
+                    <div style="font-size:0.8rem; color:#334155; margin-top:2px;">
+                        ${_escapeAuditHtml(r.relation_type || 'पिता')}: <strong>${_escapeAuditHtml(r.relation_name || '--')}</strong>
+                        • मकान: <strong>${_escapeAuditHtml(r.house_no || '--')}</strong>
+                        • भाग: <strong>${_escapeAuditHtml(r.part_no || '--')}</strong>
+                        • क्र०: <strong>${_escapeAuditHtml(r.serial_no || '--')}</strong>
+                    </div>
+                    <div style="font-size:0.73rem; color:#64748B; margin-top:2px;">
+                        EPIC: <strong style="font-family:monospace; color:#0369A1;">${_escapeAuditHtml(r.epic_no || '--')}</strong>
+                        ${r.polling_station ? ` • बूथ: ${_escapeAuditHtml(r.polling_station)}` : ''}
+                    </div>
+                </div>
+                <button type="button" onclick="window.openDbVoterFamilyModal(${Number(r.id)}, '${_escapeAuditHtml(dbId)}')" class="btn-primary" style="padding:7px 12px; font-size:0.78rem; background:#4F46E5; border:none; white-space:nowrap;">
+                    👨‍👩‍👧‍👦 परिवार के सभी वोट
+                </button>
+            </div>
+        `).join('');
+
+        resBox.innerHTML = `
+            <div style="font-size:0.8rem; font-weight:800; color:#065F46; margin-bottom:8px;">
+                ✅ कुल ${data.total_filtered || recs.length} संभावित मतदाता मिले (दिखाए गए: ${recs.length}):
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px; max-height:360px; overflow-y:auto;">${cardsHtml}</div>
+        `;
+    } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        resBox.innerHTML = `<div style="padding:18px; text-align:center; color:#DC2626; font-weight:700;">⚠️ त्रुटि: ${_escapeAuditHtml(err.message)}</div>`;
+    }
+};
 
 window.exportCampaignAuditExcel = function() {
     const searchVal = (document.getElementById('campaignAuditSearchInput')?.value || '').trim();
@@ -8856,7 +9326,7 @@ document.addEventListener('keydown', (e) => {
 
 async function fetchPendingEditsCounts() {
     try {
-        if (isOperatorUser()) return;
+        if (isOperatorUser() || !isFeatureEnabled('operator_edits_review')) return;
         const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
         const res = await fetchFn('/api/admin/pending-edits/counts');
         if (!res.ok) return;
@@ -8880,7 +9350,7 @@ async function fetchPendingEditsCounts() {
 }
 
 async function loadPendingEdits() {
-    if (isOperatorUser()) return;
+    if (isOperatorUser() || !isFeatureEnabled('operator_edits_review')) return;
     const status = elements.pendingEditsStatusFilter ? elements.pendingEditsStatusFilter.value : 'pending';
     const tbody = elements.pendingEditsTableBody;
     if (tbody) {
@@ -10987,7 +11457,7 @@ function renderAndExecuteHousePrint(house, voters, members, partNo) {
             const epic = escapeHtml(v.epic_no || '--');
             const relType = escapeHtml(v.relation_type || 'पिता');
             const relName = escapeHtml(v.relation_name || '--');
-            const caste = (!isOperatorUser() && !v.is_muslim && v.caste_key && CASTE_LABELS[v.caste_key]) ? CASTE_LABELS[v.caste_key] : (v.is_muslim ? 'मुस्लिम' : '--');
+            const caste = (!isCasteHidden() && !v.is_muslim && v.caste_key && CASTE_LABELS[v.caste_key]) ? CASTE_LABELS[v.caste_key] : (!isCasteHidden() && v.is_muslim ? 'मुस्लिम' : '--');
             voterRowsHtml += `
                 <tr>
                     <td style="text-align: center; font-weight: 700;">${idx + 1}</td>
@@ -11611,7 +12081,7 @@ async function executeDbPrintWithOptions() {
     try {
         const format = dbPrintState.selectedFormat;
         const scope = dbPrintState.selectedScope;
-        const showCaste = document.getElementById('printOptShowCaste')?.checked ?? true;
+        const showCaste = isCasteHidden() ? false : (document.getElementById('printOptShowCaste')?.checked ?? true);
         const excludeDeleted = document.getElementById('printOptExcludeDeleted')?.checked ?? true;
 
         let records = [];
@@ -11744,7 +12214,7 @@ function renderEciPaperGridPrint(records, meta, showCaste) {
             const isDel = Boolean(v.is_deleted);
 
             let casteBadge = '';
-            if (showCaste && !isOperatorUser()) {
+            if (showCaste && !isCasteHidden()) {
                 if (v.is_muslim) {
                     casteBadge = '<span style="color: #047857; font-weight: 700; font-size: 6.5pt;">[मुस्लिम]</span>';
                 } else if (v.caste_key && CASTE_LABELS[v.caste_key]) {
@@ -11850,7 +12320,8 @@ function renderCompactAgentTablePrint(records, meta, showCaste) {
             const isDel = Boolean(v.is_deleted);
 
             let casteStr = '';
-            if (showCaste && !isOperatorUser()) {
+            const showCasteAllowed = showCaste && !isCasteHidden();
+            if (showCasteAllowed) {
                 if (v.is_muslim) {
                     casteStr = 'मुस्लिम';
                 } else if (v.caste_key && CASTE_LABELS[v.caste_key]) {
@@ -11870,7 +12341,7 @@ function renderCompactAgentTablePrint(records, meta, showCaste) {
                     <td class="col-rel">${relName} <small style="color: #64748b;">(${relType})</small></td>
                     <td class="col-age-gen">${age} / ${gender}</td>
                     <td class="col-epic">${epic}</td>
-                    ${showCaste && !isOperatorUser() ? `<td style="font-size: 7pt; text-align: center;">${casteStr}</td>` : ''}
+                    ${showCasteAllowed ? `<td style="font-size: 7pt; text-align: center;">${casteStr}</td>` : ''}
                     <td class="col-sign"></td>
                 </tr>
             `;
@@ -11901,7 +12372,7 @@ function renderCompactAgentTablePrint(records, meta, showCaste) {
                             <th style="width: 130px;">संबंधी का नाम</th>
                             <th style="width: 55px; text-align: center;">आयु/लिंग</th>
                             <th style="width: 85px; text-align: center;">पहचान पत्र (EPIC)</th>
-                            ${showCaste && !isOperatorUser() ? '<th style="width: 50px; text-align: center;">जाति</th>' : ''}
+                            ${showCaste && !isCasteHidden() ? '<th style="width: 50px; text-align: center;">जाति</th>' : ''}
                             <th style="width: 70px; text-align: center;">हस्ताक्षर / रिमार्क</th>
                         </tr>
                     </thead>
@@ -12181,13 +12652,18 @@ window.printSingleVoterSlip = async function (recordId) {
 // ADMIN / USER DB FAMILY FINDER MODAL & A4 FAMILY SLIPS PRINT (Local AI)
 // ==========================================================================
 let currentDbFamilyData = null;
+window._activeDbFamilyDbId = '';
 
-async function openDbVoterFamilyModal(voterId) {
+async function openDbVoterFamilyModal(voterId, overrideDbId) {
     const modal = document.getElementById('dbFamilyVotesModal');
     const body = document.getElementById('dbFamilyModalBody');
     const titleEl = document.getElementById('dbFamilyModalTitle');
     const printAllBtn = document.getElementById('dbFamilyPrintAllBtn');
     if (!modal || !body) return;
+    if (window.resetFamilyTreeRotation) window.resetFamilyTreeRotation();
+
+    const effectiveDbId = overrideDbId || (modal.style.display === 'flex' && window._activeDbFamilyDbId ? window._activeDbFamilyDbId : (dbState.selectedDbId || ''));
+    window._activeDbFamilyDbId = effectiveDbId;
 
     modal.style.display = 'flex';
     document.body.style.overflow = 'hidden';
@@ -12198,11 +12674,18 @@ async function openDbVoterFamilyModal(voterId) {
     currentDbFamilyData = null;
 
     try {
-        const params = new URLSearchParams({ include_cross_part: 'true' });
-        if (dbState.selectedDbId) params.set('db_id', dbState.selectedDbId);
+        if (window._dbFamilyFetchAbort) {
+            try { window._dbFamilyFetchAbort.abort(); } catch (e) {}
+        }
+        const famCtrl = new AbortController();
+        window._dbFamilyFetchAbort = famCtrl;
 
-        const res = await adminFetch(`/api/database/voter/${encodeURIComponent(voterId)}/family?${params.toString()}`);
+        const params = new URLSearchParams({ include_cross_part: 'true' });
+        if (effectiveDbId) params.set('db_id', effectiveDbId);
+
+        const res = await adminFetch(`/api/database/voter/${encodeURIComponent(voterId)}/family?${params.toString()}`, { signal: famCtrl.signal });
         const data = await res.json();
+        if (famCtrl.signal.aborted) return;
         if (!res.ok || !data.success) {
             throw new Error(data.detail || data.error || 'परिवार के वोट प्राप्त नहीं हो सके।');
         }
@@ -12214,16 +12697,30 @@ async function openDbVoterFamilyModal(voterId) {
         renderDbFamilyModalBody(data);
         if (window.lucide) lucide.createIcons();
     } catch (err) {
+        if (err && err.name === 'AbortError') return;
         body.innerHTML = `<div style="padding: 24px; text-align: center; color: #dc2626; font-weight: 700;">⚠️ ${escapeHtml(err.message)}</div>`;
         showToast('परिवार लोड त्रुटि: ' + err.message, 'error');
     }
 }
 
 function closeDbFamilyModal() {
+    if (window.resetFamilyTreeRotation) window.resetFamilyTreeRotation();
     const modal = document.getElementById('dbFamilyVotesModal');
     if (modal) modal.style.display = 'none';
     document.body.style.overflow = '';
 }
+
+window.toggleDbFamilyMaximize = function() {
+    const modal = document.getElementById('dbFamilyVotesModal');
+    const btn = document.getElementById('dbFamilyMaxBtn');
+    if (!modal) return;
+    const isMax = modal.classList.toggle('is-maximized');
+    if (btn) {
+        btn.textContent = isMax ? '🗗' : '⛶';
+        btn.title = isMax ? 'सामान्य आकार (Restore)' : 'बड़ी स्क्रीन पर देखें (Maximize)';
+        btn.setAttribute('aria-label', btn.title);
+    }
+};
 
 function _renderDbFamilyMemberRow(m, canChain) {
     const isDel = Boolean(m.is_deleted);
@@ -12239,7 +12736,7 @@ function _renderDbFamilyMemberRow(m, canChain) {
     const toggleHtml = !isAnchor
         ? `
             <label class="db-family-toggle" title="गलत मतदाता जुड़ा हो तो बंद करके परिवार से अलग करें">
-                <input type="checkbox" checked onchange="window.toggleDbFamilyExclusion(${m.id}, '${scopeStr}', '${reasonStr}', !this.checked, this)">
+                <input type="checkbox" checked data-voter-id="${Number(m.id)}" data-scope="${scopeStr}" data-reason="${reasonStr}" onchange="window.toggleDbFamilyExclusionFromEl(this)">
                 <span class="db-family-toggle-track"></span>
                 <span>परिवार में है</span>
             </label>
@@ -12372,7 +12869,7 @@ function renderDbFamilyModalBody(data) {
                     </div>
                 </div>
                 <label class="db-family-toggle" title="पुनः परिवार सूची में जोड़ें">
-                    <input type="checkbox" onchange="window.toggleDbFamilyExclusion(${m.id}, '', '', !this.checked, this)">
+                    <input type="checkbox" data-voter-id="${Number(m.id)}" data-scope="" data-reason="" onchange="window.toggleDbFamilyExclusionFromEl(this)">
                     <span class="db-family-toggle-track"></span>
                     <span>वापस जोड़ें</span>
                 </label>
@@ -12389,13 +12886,38 @@ function renderDbFamilyModalBody(data) {
     }
 
     const missingSearchHtml = `
+        <div class="db-family-add-box" style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:12px; padding:13px 15px; margin-top:14px;">
+            <div style="font-weight:800; color:#166534; font-size:0.9rem; margin-bottom:4px;">
+                ➕ कोई पारिवारिक सदस्य छूट गया है? सुरक्षित रूप से परिवार में जोड़ें
+            </div>
+            <div style="font-size:0.78rem; color:#14532d; line-height:1.45; margin-bottom:10px;">
+                नाम और पिता/पति का नाम लिखकर खोजें। यदि <strong>पिता/पति का नाम खाली</strong> छोड़ेंगे, तो सिस्टम चुने गए <strong>रिश्ते व आयु</strong> के आधार पर परिवार के अन्य सदस्यों के प्रथम नाम से एक-एक करके खोजेगा — और <strong>लोकल AI</strong> इसे याद रखकर स्वयं को प्रशिक्षित करेगा।
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:8px; align-items:center;">
+                <input type="text" id="dbFamilyAddNameInput" placeholder="मतदाता का नाम (जैसे: राहुल / सीता) *" onkeydown="if(event.key==='Enter'){event.preventDefault();window.searchDbFamilyCandidates();}" style="padding:8px 11px; border:1.5px solid #86efac; border-radius:8px; font-size:0.84rem; background:#fff; outline:none;">
+                <input type="text" id="dbFamilyAddRelInput" placeholder="पिता / पति का नाम (खाली = स्वतः खोज)" onkeydown="if(event.key==='Enter'){event.preventDefault();window.searchDbFamilyCandidates();}" style="padding:8px 11px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:0.84rem; background:#fff; outline:none;">
+                <select id="dbFamilyAddHintSelect" style="padding:8px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:0.82rem; background:#fff;">
+                    <option value="">रिश्ता: स्वतः (आयु/नाम अनुसार)</option>
+                    <option value="पति-पत्नी">पति / पत्नी</option>
+                    <option value="पुत्र / पुत्री">पुत्र / पुत्री</option>
+                    <option value="पुत्रवधू">पुत्रवधू</option>
+                    <option value="पिता / माता">पिता / माता</option>
+                    <option value="भाई / बहन">भाई / बहन</option>
+                    <option value="परिजन">अन्य परिजन</option>
+                </select>
+                <button type="button" class="btn btn-primary" onclick="window.searchDbFamilyCandidates()" style="background:linear-gradient(135deg,#16a34a,#15803d); border:none; font-size:0.82rem; padding:9px 14px; justify-content:center;">
+                    🔍 छूटा सदस्य खोजें
+                </button>
+            </div>
+            <div id="dbFamilyAddResults" style="margin-top:10px;"></div>
+        </div>
         <div class="db-family-missing-box">
             <div style="flex:1; min-width:220px;">
-                <div style="font-weight:800; color:#9a3412; font-size:0.88rem; margin-bottom:3px;">
-                    🔎 कोई पारिवारिक सदस्य छूट गया है?
+                <div style="font-weight:800; color:#9a3412; font-size:0.86rem; margin-bottom:2px;">
+                    🔎 मुख्य सूची से अलग खोजें
                 </div>
-                <div style="font-size:0.79rem; color:#78350f; line-height:1.45;">
-                    यदि परिवार का कोई सदस्य किसी भी प्रकार से इस सूची में नहीं आया है, तो कृपया उसे नाम व पिता/पति के प्रथम नाम से पुनः खोजें।
+                <div style="font-size:0.77rem; color:#78350f; line-height:1.4;">
+                    पूरी मतदाता सूची में अलग से नाम या EPIC खोजने के लिए पोर्टल पर लौटें।
                 </div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -12409,8 +12931,70 @@ function renderDbFamilyModalBody(data) {
         </div>
     `;
 
-    body.innerHTML = summaryHtml + feedbackPromptHtml + sameSectionHtml + crossSectionHtml + excludedHtml + missingSearchHtml;
+    const isAdmin = typeof isAdminOrSuperAdminUser === 'function' && isAdminOrSuperAdminUser();
+    const hasTree = Boolean((isAdmin || data.family_tree) && data.family_tree && window.VoterFamilyTree);
+    const tabsHtml = hasTree
+        ? `
+            <div class="ft-view-tabs">
+                <button type="button" class="ft-tab-btn active" id="dbFtBtnList" onclick="window.switchDbFamilyTab('list')">
+                    📋 सूची दृश्य (List View)
+                </button>
+                <button type="button" class="ft-tab-btn" id="dbFtBtnTree" onclick="window.switchDbFamilyTab('tree')">
+                    🌳 परिवार ट्री (चित्र व तालिका)
+                </button>
+            </div>
+          `
+        : '';
+
+    const treePanelHtml = hasTree
+        ? `
+            <div id="dbFamilyTreePanel" class="ft-printable-area" style="display: none;">
+                ${window.VoterFamilyTree.renderAdminFamilyTreeHtml(data, {
+                    onFamilyClick: 'window.openDbVoterFamilyModal',
+                    onSlipClick: 'window.showDbVoterSlip',
+                    onExcludeToggle: 'window.toggleDbFamilyExclusionFromEl'
+                })}
+            </div>
+          `
+        : '';
+
+    body.innerHTML = summaryHtml + tabsHtml +
+        `<div id="dbFamilyListPanel">${feedbackPromptHtml + sameSectionHtml + crossSectionHtml + excludedHtml + missingSearchHtml}</div>` +
+        treePanelHtml;
 }
+
+window.switchDbFamilyTab = function (mode) {
+    const listPanel = document.getElementById('dbFamilyListPanel');
+    const treePanel = document.getElementById('dbFamilyTreePanel');
+    const btnList = document.getElementById('dbFtBtnList');
+    const btnTree = document.getElementById('dbFtBtnTree');
+    if (mode === 'tree' && treePanel) {
+        if (listPanel) listPanel.style.display = 'none';
+        treePanel.style.display = 'block';
+        if (btnList) btnList.classList.remove('active');
+        if (btnTree) btnTree.classList.add('active');
+        if (window.autoRotateFamilyTreeOnMobile) window.autoRotateFamilyTreeOnMobile(treePanel);
+    } else {
+        if (window.resetFamilyTreeRotation) window.resetFamilyTreeRotation();
+        if (listPanel) listPanel.style.display = 'block';
+        if (treePanel) treePanel.style.display = 'none';
+        if (btnList) btnList.classList.add('active');
+        if (btnTree) btnTree.classList.remove('active');
+    }
+};
+
+window.toggleDbFamilyExclusionFromEl = function (checkboxEl) {
+    if (!checkboxEl) return;
+    const vid = Number(checkboxEl.dataset.voterId || 0);
+    if (!vid) return;
+    return toggleDbFamilyExclusion(
+        vid,
+        checkboxEl.dataset.scope || '',
+        checkboxEl.dataset.reason || '',
+        !checkboxEl.checked,
+        checkboxEl
+    );
+};
 
 async function toggleDbFamilyExclusion(targetVoterId, scope, reason, isExcluded, checkboxEl) {
     if (!currentDbFamilyData || !currentDbFamilyData.anchor_voter) return;
@@ -12424,7 +13008,7 @@ async function toggleDbFamilyExclusion(targetVoterId, scope, reason, isExcluded,
             body: JSON.stringify({
                 target_voter_id: targetVoterId,
                 is_excluded: Boolean(isExcluded),
-                db_id: dbState.selectedDbId || null,
+                db_id: window._activeDbFamilyDbId || dbState.selectedDbId || null,
                 scope: scope || '',
                 reason: reason || ''
             })
@@ -12440,9 +13024,9 @@ async function toggleDbFamilyExclusion(targetVoterId, scope, reason, isExcluded,
         if (bodyEl) bodyEl.scrollTop = prevScroll;
 
         showToast(
-            isExcluded
+            data.ai_insight || (isExcluded
                 ? 'मतदाता को परिवार से अलग किया गया — भविष्य की खोजों के लिए सिस्टम ने इसे याद कर लिया है।'
-                : 'मतदाता को पुनः परिवार सूची में जोड़ा गया।',
+                : 'मतदाता को पुनः परिवार सूची में जोड़ा गया।'),
             'success'
         );
     } catch (err) {
@@ -12453,6 +13037,112 @@ async function toggleDbFamilyExclusion(targetVoterId, scope, reason, isExcluded,
         showToast('त्रुटि: ' + err.message, 'error');
     }
 }
+
+window.searchDbFamilyCandidates = async function () {
+    if (!currentDbFamilyData || !currentDbFamilyData.anchor_voter) return;
+    const anchorId = currentDbFamilyData.anchor_voter.id;
+    const nameInp = document.getElementById('dbFamilyAddNameInput');
+    const relInp = document.getElementById('dbFamilyAddRelInput');
+    const hintSel = document.getElementById('dbFamilyAddHintSelect');
+    const out = document.getElementById('dbFamilyAddResults');
+    if (!nameInp || !out) return;
+    const nameVal = (nameInp.value || '').trim();
+    const relVal = (relInp ? relInp.value : '').trim();
+    const hintVal = (hintSel ? hintSel.value : '').trim();
+    if (!nameVal && !relVal) {
+        showToast('कृपया कम से कम मतदाता का नाम या पिता/पति का नाम लिखें।', 'warning');
+        nameInp.focus();
+        return;
+    }
+    out.innerHTML = `<div style="padding:10px; font-size:0.8rem; color:#166534; font-weight:600;">🔍 ${relVal ? 'नाम व पिता/पति से खोजा जा रहा है...' : 'परिवार के सदस्यों के प्रथम नाम व आयु/रिश्ते से एक-एक करके खोजा जा रहा है...'}</div>`;
+    try {
+        const params = new URLSearchParams({ name: nameVal, relation_name: relVal, relation_hint: hintVal, limit: '15' });
+        const dbId = window._activeDbFamilyDbId || dbState.selectedDbId || '';
+        if (dbId) params.set('db_id', dbId);
+        const res = await adminFetch(`/api/database/voter/${encodeURIComponent(anchorId)}/family/candidates?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || data.error || 'खोज विफल रही।');
+        const list = data.candidates || [];
+        const probeNames = Array.isArray(data.searched_first_names) ? data.searched_first_names : [];
+        const probeBanner = (!relVal && probeNames.length)
+            ? `<div style="padding:7px 10px; margin-bottom:8px; background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; font-size:0.75rem; color:#065f46;">🤖 पिता/पति का नाम खाली था — परिवार के प्रथम नामों (<strong>${escapeHtml(probeNames.join(', '))}</strong>) व आयु/रिश्ते से खोजा गया।</div>`
+            : '';
+        if (!list.length) {
+            out.innerHTML = probeBanner + `<div style="padding:10px; background:#fff; border:1px dashed #86efac; border-radius:8px; font-size:0.8rem; color:#475569;">कोई नया पात्र मतदाता नहीं मिला (जो पहले से परिवार में न हो व समान विधानसभा/समुदाय का हो)।</div>`;
+            return;
+        }
+        const optHtml = (v) => `
+            <option value="">संबंध (स्वतः)</option>
+            <option value="पति-पत्नी" ${v === 'पति-पत्नी' ? 'selected' : ''}>पति / पत्नी</option>
+            <option value="पुत्र / पुत्री" ${v === 'पुत्र / पुत्री' ? 'selected' : ''}>पुत्र / पुत्री</option>
+            <option value="पुत्रवधू" ${v === 'पुत्रवधू' ? 'selected' : ''}>पुत्रवधू</option>
+            <option value="पिता / माता" ${v === 'पिता / माता' ? 'selected' : ''}>पिता / माता</option>
+            <option value="भाई / बहन" ${v === 'भाई / बहन' ? 'selected' : ''}>भाई / बहन</option>
+            <option value="परिजन" ${v === 'परिजन' ? 'selected' : ''}>अन्य परिजन</option>
+        `;
+        out.innerHTML = probeBanner + list.map(c => `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#fff; border:1px solid #bbf7d0; border-radius:8px; padding:8px 10px; margin-bottom:6px;">
+                <div style="flex:1; min-width:210px;">
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span style="background:#0f172a; color:#fff; padding:1px 6px; border-radius:4px; font-size:0.7rem; font-weight:700;">क्र० ${escapeHtml(String(c.serial_no || '--'))}</span>
+                        <strong style="font-size:0.88rem; color:#0f172a;">${escapeHtml(c.name)}</strong>
+                        <span style="background:#dcfce7; color:#166534; padding:1px 6px; border-radius:999px; font-size:0.69rem; font-weight:700;">${escapeHtml(c.scope_label || '')}</span>
+                    </div>
+                    <div style="font-size:0.76rem; color:#334155; margin-top:2px;">
+                        ${escapeHtml(c.relation_type || 'पिता')}: <strong>${escapeHtml(c.relation_name || '--')}</strong> • ${c.age ? `${escapeHtml(String(c.age))} वर्ष` : '--'} • भाग <strong>${escapeHtml(String(c.part_no || '--'))}</strong> • मकान <strong>${escapeHtml(c.house_no || '--')}</strong> • EPIC: <span style="font-family:monospace;">${escapeHtml(c.epic_no || '--')}</span>
+                    </div>
+                    ${c.match_hint ? `<div style="font-size:0.72rem; color:#047857; font-weight:700; margin-top:2px;">${escapeHtml(c.match_hint)}</div>` : ''}
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <select id="dbAddRel_${c.id}" style="padding:4px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:0.75rem; background:#f8fafc;">
+                        ${optHtml(hintVal)}
+                    </select>
+                    <button type="button" class="btn btn-primary" onclick="window.addDbFamilyMember(${c.id}, this)" style="background:#16a34a; border:none; padding:5px 11px; font-size:0.76rem;">
+                        ➕ परिवार में जोड़ें
+                    </button>
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        out.innerHTML = `<div style="padding:9px; color:#dc2626; font-size:0.8rem; font-weight:700;">⚠️ ${escapeHtml(err.message)}</div>`;
+    }
+};
+
+window.addDbFamilyMember = async function (targetVoterId, btnEl) {
+    if (!currentDbFamilyData || !currentDbFamilyData.anchor_voter) return;
+    const anchorId = currentDbFamilyData.anchor_voter.id;
+    const relSel = document.getElementById(`dbAddRel_${targetVoterId}`);
+    const relationHint = relSel ? relSel.value : '';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'जोड़ा जा रहा है...';
+    }
+    try {
+        const res = await adminFetch(`/api/database/voter/${encodeURIComponent(anchorId)}/family/add`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                target_voter_id: targetVoterId,
+                db_id: window._activeDbFamilyDbId || dbState.selectedDbId || null,
+                relation_hint: relationHint
+            })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || data.error || 'सदस्य जोड़ा नहीं जा सका।');
+
+        const prevScroll = document.getElementById('dbFamilyModalBody')?.scrollTop || 0;
+        await openDbVoterFamilyModal(anchorId);
+        const bodyEl = document.getElementById('dbFamilyModalBody');
+        if (bodyEl) bodyEl.scrollTop = prevScroll;
+        showToast(data.ai_insight || 'सदस्य को परिवार में जोड़ दिया गया और लोकल AI प्रशिक्षित हुआ!', 'success');
+    } catch (err) {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = '➕ परिवार में जोड़ें';
+        }
+        showToast('सुरक्षा / जोड़ने में त्रुटि: ' + err.message, 'error');
+    }
+};
 
 function reSearchMissingFromDbFamily() {
     closeDbFamilyModal();
@@ -12867,6 +13557,10 @@ function checkSuperAdminPublisherVisibility() {
 // ==============================================================================
 
 async function openFontStudioModal() {
+    if (!isFeatureEnabled('handwritten_font')) {
+        showToast('आपके लाइसेंस संस्करण में हस्तलिखित फ़ॉन्ट स्टूडियो प्रतिबंधित है।', 'error');
+        return;
+    }
     const modal = document.getElementById('fontStudioModal');
     if (modal) modal.style.display = 'flex';
 
@@ -15300,6 +15994,10 @@ async function exportPanchayatDualVotersExcel() {
 // =============================================================================
 
 function openSpotCheckModal(partNo = '', serials = '') {
+    if (!isFeatureEnabled('spot_check')) {
+        showToast('आपके लाइसेंस संस्करण में गहन सत्यापन (Spot-Check) सुविधा प्रतिबंधित है।', 'error');
+        return;
+    }
     const modal = document.getElementById('spotCheckModal');
     if (!modal) return;
     modal.style.display = 'flex';
@@ -17508,6 +18206,584 @@ window.filterNikayPartMatchedTable = filterNikayPartMatchedTable;
 window.clearNikayMatchSearch = clearNikayMatchSearch;
 window.cleanOcrText = cleanOcrText;
 window.getJsPhoneticKey = getJsPhoneticKey;
+
+// ==============================================================================
+// 📥 DIRECT VOTER DATABASE (.db) UPLOAD MODULE (RESTRICTED LICENSE / DB WORKFLOW)
+// ==============================================================================
+
+let _directDbUploadBound = false;
+
+async function initDirectDbUploadView() {
+    const fileInput = document.getElementById('dbDirectUploadInput');
+    const dropzone = document.getElementById('dbUploadDropzone');
+    const fileLabel = document.getElementById('dbUploadSelectedFileLabel');
+    const nameInput = document.getElementById('dbUploadNameInput');
+
+    if (!_directDbUploadBound && fileInput) {
+        _directDbUploadBound = true;
+        fileInput.addEventListener('change', () => {
+            const f = fileInput.files && fileInput.files[0];
+            if (f) {
+                const sizeMb = (f.size / (1024 * 1024)).toFixed(2);
+                if (fileLabel) fileLabel.textContent = `चयनित फ़ाइल: ${f.name} (${sizeMb} MB)`;
+                if (nameInput && !nameInput.value.trim()) {
+                    nameInput.value = f.name.replace(/\.(db|sqlite|sqlite3)$/i, '').replace(/[_\-]+/g, ' ').trim();
+                }
+            }
+        });
+    }
+
+    if (dropzone && !dropzone.dataset.dragBound) {
+        dropzone.dataset.dragBound = '1';
+        dropzone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropzone.style.borderColor = '#0284C7';
+            dropzone.style.background = '#E0F2FE';
+        });
+        dropzone.addEventListener('dragleave', () => {
+            dropzone.style.borderColor = '#94A3B8';
+            dropzone.style.background = '#F8FAFC';
+        });
+        dropzone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropzone.style.borderColor = '#94A3B8';
+            dropzone.style.background = '#F8FAFC';
+            if (fileInput && e.dataTransfer?.files?.length) {
+                fileInput.files = e.dataTransfer.files;
+                fileInput.dispatchEvent(new Event('change'));
+            }
+        });
+    }
+
+    toggleDbUploadModeFields();
+
+    // Load available databases into Replace selector
+    const sel = document.getElementById('dbUploadTargetSelect');
+    if (sel) {
+        try {
+            const res = await (typeof adminFetch === 'function' ? adminFetch : fetch)('/api/admin/databases');
+            if (res.ok) {
+                const data = await res.json();
+                const dbs = data.databases || [];
+                dbState.allDatabases = dbs;
+                sel.innerHTML = dbs.map(d =>
+                    `<option value="${escapeHtml(d.id)}" ${d.is_default_search ? 'selected' : ''}>${escapeHtml(d.name)} (${Number(d.total_voters || 0).toLocaleString('hi-IN')} मतदाता)</option>`
+                ).join('');
+            }
+        } catch (err) {
+            console.warn('Could not load DB list for upload replace:', err);
+        }
+    }
+}
+
+function toggleDbUploadModeFields() {
+    const mode = document.querySelector('input[name="dbUploadMode"]:checked')?.value || 'new';
+    const newBox = document.getElementById('dbUploadNewFields');
+    const repBox = document.getElementById('dbUploadReplaceFields');
+    if (newBox) newBox.style.display = mode === 'new' ? 'grid' : 'none';
+    if (repBox) repBox.style.display = mode === 'replace' ? 'block' : 'none';
+}
+
+async function handleDirectDbUpload(event) {
+    event.preventDefault();
+    const fileInput = document.getElementById('dbDirectUploadInput');
+    const file = fileInput?.files?.[0];
+    if (!file) {
+        showToast('कृपया पहले .db डेटाबेस फ़ाइल चुनें।', 'error');
+        return;
+    }
+
+    const mode = document.querySelector('input[name="dbUploadMode"]:checked')?.value || 'new';
+    const dbName = document.getElementById('dbUploadNameInput')?.value.trim() || '';
+    const desc = document.getElementById('dbUploadDescInput')?.value.trim() || '';
+    const targetDbId = document.getElementById('dbUploadTargetSelect')?.value || '';
+    const setDefaultSearch = document.getElementById('dbUploadSetDefaultSearch')?.checked ?? true;
+    const setActiveTarget = document.getElementById('dbUploadSetActiveTarget')?.checked ?? true;
+
+    if (mode === 'replace' && !targetDbId) {
+        showToast('बदलने के लिए मौजूदा डेटाबेस चुनें।', 'error');
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('mode', mode);
+    if (dbName) formData.append('db_name', dbName);
+    if (desc) formData.append('description', desc);
+    if (targetDbId) formData.append('target_db_id', targetDbId);
+    formData.append('set_default_search', setDefaultSearch ? 'true' : 'false');
+    formData.append('set_active_target', setActiveTarget ? 'true' : 'false');
+
+    const btn = document.getElementById('dbUploadSubmitBtn');
+    const btnText = document.getElementById('dbUploadSubmitText');
+    const resBanner = document.getElementById('dbUploadResultBanner');
+    if (btn) btn.disabled = true;
+    if (btnText) btnText.textContent = 'अपलोड व सत्यापन हो रहा है...';
+    if (resBanner) resBanner.style.display = 'none';
+
+    try {
+        const fetchFn = typeof adminFetch === 'function' ? adminFetch : fetch;
+        const res = await fetchFn('/api/database/upload', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.detail || 'डेटाबेस अपलोड विफल');
+        }
+
+        if (data.db_id) {
+            dbState.selectedDbId = data.db_id;
+        }
+        if (typeof loadDatabasesList === 'function') await loadDatabasesList();
+        if (typeof fetchDbStats === 'function') await fetchDbStats();
+        if (typeof loadDashboardData === 'function') await loadDashboardData();
+        await initDirectDbUploadView();
+
+        if (resBanner) {
+            resBanner.style.display = 'block';
+            resBanner.style.background = '#ECFDF5';
+            resBanner.style.border = '1px solid #A7F3D0';
+            resBanner.style.color = '#065F46';
+            resBanner.textContent = `✅ ${data.message}`;
+        }
+        showToast(data.message || 'डेटाबेस सफलतापूर्वक अपलोड हो गया!', 'success');
+    } catch (err) {
+        if (resBanner) {
+            resBanner.style.display = 'block';
+            resBanner.style.background = '#FEF2F2';
+            resBanner.style.border = '1px solid #FECACA';
+            resBanner.style.color = '#991B1B';
+            resBanner.textContent = `❌ ${err.message}`;
+        }
+        showToast('त्रुटि: ' + err.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+        if (btnText) btnText.textContent = 'डेटाबेस अपलोड व सक्रिय करें';
+    }
+}
+
+window.initDirectDbUploadView = initDirectDbUploadView;
+window.toggleDbUploadModeFields = toggleDbUploadModeFields;
+window.handleDirectDbUpload = handleDirectDbUpload;
+
+// =============================================================================
+// 📝 ADMIN & OPERATOR: FORM 6 AADHAAR MANAGEMENT, HANDWRITTEN PREVIEW & A4 PRINT
+// =============================================================================
+let _currentAdminForm6App = null;
+let _currentAdminF6FrontSrc = '';
+let _currentAdminF6BackSrc = '';
+let _currentAdminF6PhotoSrc = '';
+
+async function checkForm6OcrStatus() {
+    const pill = document.getElementById('form6OcrStatusPill');
+    if (!pill) return;
+    try {
+        const res = await adminFetch('/api/form6/ocr-status');
+        const data = await res.json();
+        if (res.ok && data.has_google_ocr_key) {
+            pill.textContent = '✅ स्मार्ट आधार स्कैन सक्रिय';
+            pill.style.background = 'rgba(16, 185, 129, 0.25)';
+        } else {
+            pill.textContent = '⚠️ ऑफ़लाइन आधार स्कैन मोड सक्रिय';
+            pill.style.background = 'rgba(245, 158, 11, 0.28)';
+        }
+    } catch (e) {
+        pill.textContent = 'आधार स्कैन स्थिति अज्ञात';
+    }
+}
+
+async function fetchForm6CountsBadge() {
+    try {
+        const res = await adminFetch('/api/form6/applications?limit=1');
+        if (!res.ok) return;
+        const data = await res.json();
+        const badge = document.getElementById('navForm6CountBadge');
+        if (badge && data.counts) {
+            const cnt = Number(data.counts.pending || 0);
+            badge.textContent = String(data.counts.total || 0);
+            badge.style.display = (data.counts.total > 0) ? 'inline-block' : 'none';
+            badge.title = `${cnt} प्रिंट प्रतीक्षारत / कुल ${data.counts.total}`;
+        }
+    } catch (e) { /* Ignore */ }
+}
+
+async function loadForm6Applications() {
+    syncAdminForm6FontSelectors();
+    const tbody = document.getElementById('form6TableBody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 28px; color: #64748B;">फॉर्म 6 आवेदन लोड हो रहे हैं...</td></tr>';
+
+    const q = (document.getElementById('form6SearchInput')?.value || '').trim();
+    const st = document.getElementById('form6StatusFilter')?.value || 'all';
+    const part = (document.getElementById('form6PartFilter')?.value || '').trim() || 'all';
+
+    try {
+        const params = new URLSearchParams({ status: st, part_no: part, limit: '250' });
+        if (q) params.set('q', q);
+
+        const res = await adminFetch(`/api/form6/applications?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'डेटा लोड विफल रहा');
+
+        const c = data.counts || {};
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+        setTxt('f6StatTotal', c.total || 0);
+        setTxt('f6StatPending', c.pending || 0);
+        setTxt('f6StatPrinted', c.printed || 0);
+        setTxt('f6StatCompleted', c.completed || 0);
+        setTxt('f6StatStorage', window.VoterForm6 ? window.VoterForm6.formatBytesLabel(c.total_storage_bytes || 0) : `${c.total_storage_bytes || 0} B`);
+
+        const badge = document.getElementById('navForm6CountBadge');
+        if (badge) {
+            badge.textContent = String(c.total || 0);
+            badge.style.display = (c.total > 0) ? 'inline-block' : 'none';
+        }
+
+        const items = data.items || [];
+        if (!items.length) {
+            tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 36px; color: #64748B;">कोई फॉर्म 6 आवेदन नहीं मिला। लॉगिन यूजर द्वारा परिवार में न मिले सदस्य का आधार अपलोड करने पर सूची यहाँ दिखेगी।</td></tr>';
+            return;
+        }
+
+        const statusOpts = (cur) => `
+            <option value="pending" ${cur === 'pending' ? 'selected' : ''}>प्रिंट प्रतीक्षारत</option>
+            <option value="printed" ${cur === 'printed' ? 'selected' : ''}>प्रिंटेड</option>
+            <option value="submitted_eci" ${cur === 'submitted_eci' ? 'selected' : ''}>ECI जमा</option>
+            <option value="completed" ${cur === 'completed' ? 'selected' : ''}>पूर्ण</option>
+        `;
+
+        tbody.innerHTML = items.map(it => {
+            const szLabel = window.VoterForm6 ? window.VoterForm6.formatBytesLabel(it.total_image_size) : '';
+            const createdStr = (it.created_at || '').replace('T', ' ').slice(0, 16);
+            const relPart = it.family_rel_part_no || it.anchor_part_no || it.part_no || '--';
+            const relSer = it.family_rel_serial_no || it.anchor_serial_no || '--';
+            return `
+                <tr>
+                    <td>
+                        <div style="font-family:monospace; font-weight:800; color:#1E40AF; font-size:0.8rem;">${escapeHtml(it.app_ref)}</div>
+                        <div style="font-size:0.73rem; color:#64748B;">${escapeHtml(createdStr)}</div>
+                    </td>
+                    <td>
+                        <div style="font-weight:800; color:#0F172A;">${escapeHtml(it.applicant_name_hi)}</div>
+                        <div style="font-size:0.76rem; color:#475569;">${escapeHtml(it.relation_type || 'पिता')}: ${escapeHtml(it.relative_name_hi || '--')} • ${escapeHtml(it.gender || '--')}${it.age ? ` (${it.age} वर्ष)` : ''}</div>
+                    </td>
+                    <td>
+                        <div style="font-family:monospace; font-size:0.82rem; font-weight:700; color:#0F172A;">${escapeHtml(it.aadhaar_number || '--')}</div>
+                        <span style="display:inline-block; margin-top:2px; background:#ECFDF5; color:#065F46; border:1px solid #A7F3D0; padding:1px 6px; border-radius:999px; font-size:0.7rem; font-weight:700;">आगे+पीछे: ${escapeHtml(szLabel)}</span>
+                    </td>
+                    <td>
+                        <div style="font-weight:700; color:#1E3A8A; font-size:0.82rem;">${escapeHtml(it.anchor_name || '--')}</div>
+                        <div style="font-size:0.75rem; color:#475569;">भाग: <strong>${escapeHtml(String(relPart))}</strong> • क्र०: <strong>${escapeHtml(String(relSer))}</strong> • मकान: ${escapeHtml(it.house_no || '--')}</div>
+                    </td>
+                    <td>
+                        <div style="font-weight:700; font-size:0.8rem;">👤 ${escapeHtml(it.submitted_by || '--')}</div>
+                        <div style="font-size:0.71rem; color:#64748B;">प्रिंट: ${Number(it.print_count || 0)} बार</div>
+                    </td>
+                    <td>
+                        <select onchange="window.quickChangeForm6Status(${it.id}, this.value)" class="custom-select" style="padding:4px 7px; font-size:0.75rem; min-width:118px;">
+                            ${statusOpts(it.status)}
+                        </select>
+                    </td>
+                    <td style="text-align:right; white-space:nowrap;">
+                        <button type="button" onclick="window.openAdminForm6DetailModal(${it.id})" class="btn-outline" style="padding:5px 10px; font-size:0.76rem; margin-right:4px;" title="प्ररूप-6 व आधार देखें / एडिट करें">
+                            👁️ देखें
+                        </button>
+                        <button type="button" onclick="window.printForm6DirectById(${it.id})" class="btn-primary" style="background:#1E3A8A; border:none; padding:5px 10px; font-size:0.76rem;${isAdminOrSuperAdminUser() ? ' margin-right:4px;' : ''}" title="एक पेज A4 पर फॉर्म 6 + दोनों तरफ आधार + संबंधी विवरण प्रिंट करें">
+                            🖨️ A4 प्रिंट
+                        </button>
+                        ${isAdminOrSuperAdminUser() ? `<button type="button" onclick="window.deleteForm6Application(${it.id}, '${escapeHtml(it.app_ref)}')" class="btn-outline" style="color:#DC2626; border-color:#FCA5A5; padding:5px 8px; font-size:0.76rem;" title="हटाएं (केवल एडमिन)">
+                            🗑️
+                        </button>` : ''}
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 26px; color: #DC2626; font-weight:700;">⚠️ ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+window.quickChangeForm6Status = async function (appId, newStatus) {
+    try {
+        const res = await adminFetch(`/api/form6/applications/${appId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: newStatus }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'अपडेट विफल');
+        showToast('फॉर्म 6 की स्थिति अपडेट हो गई।', 'success');
+        loadForm6Applications();
+    } catch (err) {
+        showToast(err.message || 'स्थिति अपडेट नहीं हो सकी।', 'error');
+    }
+};
+
+function syncAdminForm6FontSelectors() {
+    if (!window.VoterForm6) return;
+    const activeId = window.VoterForm6.getSelectedFontId();
+    ['adminF6ListFontSelect', 'adminF6FontSelect'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.innerHTML = window.VoterForm6.renderFontSelectOptions(activeId);
+            el.value = activeId;
+        }
+    });
+}
+
+window.changeAdminF6Font = async function (fontId) {
+    if (!window.VoterForm6) return;
+    window.VoterForm6.setSelectedFontId(fontId);
+    syncAdminForm6FontSelectors();
+    if (fontId === 'custom') {
+        await window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'custom');
+    }
+    const wrap = document.getElementById('adminF6PreviewWrap');
+    if (wrap) {
+        window.VoterForm6.applyFontToContainer(wrap, fontId);
+    }
+};
+
+window.openAdminForm6DetailModal = async function (appId) {
+    syncAdminForm6FontSelectors();
+    const modal = document.getElementById('adminForm6DetailModal');
+    const wrap = document.getElementById('adminF6PreviewWrap');
+    if (!modal || !wrap) return;
+    modal.style.display = 'flex';
+    wrap.innerHTML = '<div style="padding:28px; text-align:center; color:#64748B;">हैंडराइटिंग प्ररूप-6 व आधार फोटो लोड हो रहे हैं...</div>';
+
+    try {
+        const res = await adminFetch(`/api/form6/applications/${appId}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'लोड विफल');
+        const app = data.application;
+        _currentAdminForm6App = app;
+
+        const titleEl = document.getElementById('adminF6ModalTitle');
+        const subEl = document.getElementById('adminF6ModalSub');
+        if (titleEl) titleEl.textContent = `प्ररूप-6 (${app.app_ref}) — ${app.applicant_name_hi}`;
+        if (subEl) {
+            const sz = window.VoterForm6 ? window.VoterForm6.formatBytesLabel(app.total_image_size) : '';
+            subEl.textContent = `जमाकर्ता: ${app.submitted_by} • कुल आधार फोटो साइज: ${sz} • भाग सं०: ${app.part_no || '--'}`;
+        }
+        const stSel = document.getElementById('adminF6StatusSelect');
+        if (stSel) stSel.value = app.status || 'pending';
+
+        // Populate edit inputs
+        const editCols = [
+            'applicant_name_hi', 'applicant_name_en', 'relation_type', 'relative_name_hi', 'relative_name_en',
+            'gender', 'dob', 'age', 'aadhaar_number', 'mobile', 'email', 'assembly', 'part_no', 'polling_station',
+            'house_no', 'street_locality', 'village_town', 'post_office', 'tehsil', 'district', 'state', 'pincode',
+            'birth_place', 'residence_since', 'disability',
+            'anchor_name', 'anchor_relation_label', 'anchor_part_no', 'anchor_serial_no', 'anchor_house_no', 'anchor_epic_no'
+        ];
+        editCols.forEach(c => {
+            const el = document.getElementById(`af6_${c}`);
+            if (el) el.value = (app[c] !== undefined && app[c] !== null) ? String(app[c]) : '';
+        });
+
+        if (window.VoterForm6) {
+            const activeFontId = window.VoterForm6.getSelectedFontId();
+            const [fontDataUrl, customFontDataUrl, fSrc, bSrc, pSrc] = await Promise.all([
+                window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'kalam'),
+                window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'custom'),
+                window.VoterForm6.fetchImageAsDataUrl(app.front_image_url, adminFetch),
+                window.VoterForm6.fetchImageAsDataUrl(app.back_image_url, adminFetch),
+                window.VoterForm6.fetchImageAsDataUrl(app.photo_image_url, adminFetch),
+            ]);
+            _currentAdminF6FrontSrc = fSrc;
+            _currentAdminF6BackSrc = bSrc;
+            _currentAdminF6PhotoSrc = pSrc;
+            wrap.innerHTML = `<style>${window.VoterForm6.getProformaStyles(fontDataUrl, { fontId: activeFontId, customFontDataUrl })}</style>` +
+                window.VoterForm6.renderForm6ProformaHtml(app, {
+                    includeAadhaar: true,
+                    frontSrc: fSrc,
+                    backSrc: bSrc,
+                    photoSrc: pSrc,
+                    fontId: activeFontId,
+                });
+        }
+        window.switchAdminF6Tab('preview');
+    } catch (err) {
+        wrap.innerHTML = `<div style="padding:20px; color:#DC2626; font-weight:700;">⚠️ ${escapeHtml(err.message)}</div>`;
+    }
+};
+
+window.closeAdminForm6Modal = function () {
+    const modal = document.getElementById('adminForm6DetailModal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.switchAdminF6Tab = function (mode) {
+    const prev = document.getElementById('adminF6PreviewWrap');
+    const edit = document.getElementById('adminF6EditWrap');
+    if (mode === 'edit') {
+        if (prev) prev.style.display = 'none';
+        if (edit) edit.style.display = 'block';
+    } else {
+        if (edit) edit.style.display = 'none';
+        if (prev) prev.style.display = 'block';
+    }
+};
+
+window.updateAdminForm6Status = async function (newStatus) {
+    if (!_currentAdminForm6App) return;
+    await window.quickChangeForm6Status(_currentAdminForm6App.id, newStatus);
+    _currentAdminForm6App.status = newStatus;
+};
+
+window.saveAdminForm6Edits = async function () {
+    if (!_currentAdminForm6App) return;
+    const editCols = [
+        'applicant_name_hi', 'applicant_name_en', 'relation_type', 'relative_name_hi', 'relative_name_en',
+        'gender', 'dob', 'age', 'aadhaar_number', 'mobile', 'email', 'assembly', 'part_no', 'polling_station',
+        'house_no', 'street_locality', 'village_town', 'post_office', 'tehsil', 'district', 'state', 'pincode',
+        'birth_place', 'residence_since', 'disability',
+        'anchor_name', 'anchor_relation_label', 'anchor_part_no', 'anchor_serial_no', 'anchor_house_no', 'anchor_epic_no'
+    ];
+    const updates = {};
+    editCols.forEach(c => {
+        const el = document.getElementById(`af6_${c}`);
+        if (el) {
+            updates[c] = (c === 'age' || c === 'anchor_serial_no') ? (el.value ? Number(el.value) : null) : el.value.trim();
+        }
+    });
+    updates.family_rel_part_no = updates.anchor_part_no || updates.part_no || '';
+    updates.family_rel_serial_no = updates.anchor_serial_no || null;
+
+    try {
+        const res = await adminFetch(`/api/form6/applications/${_currentAdminForm6App.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updates),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'बदलाव सहेजे नहीं जा सके');
+        _currentAdminForm6App = data.application;
+
+        const wrap = document.getElementById('adminF6PreviewWrap');
+        if (wrap && window.VoterForm6) {
+            const activeFontId = window.VoterForm6.getSelectedFontId();
+            const [fontDataUrl, customFontDataUrl] = await Promise.all([
+                window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'kalam'),
+                window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'custom'),
+            ]);
+            wrap.innerHTML = `<style>${window.VoterForm6.getProformaStyles(fontDataUrl, { fontId: activeFontId, customFontDataUrl })}</style>` +
+                window.VoterForm6.renderForm6ProformaHtml(_currentAdminForm6App, {
+                    includeAadhaar: true,
+                    frontSrc: _currentAdminF6FrontSrc,
+                    backSrc: _currentAdminF6BackSrc,
+                    photoSrc: _currentAdminF6PhotoSrc,
+                    fontId: activeFontId,
+                });
+        }
+        window.switchAdminF6Tab('preview');
+        loadForm6Applications();
+        showToast('✅ फॉर्म 6 विवरण सफलतापूर्वक अपडेट हो गया!', 'success');
+    } catch (err) {
+        showToast(err.message || 'अपडेट विफल रहा।', 'error');
+    }
+};
+
+window.printCurrentAdminForm6 = async function () {
+    if (!_currentAdminForm6App || !window.VoterForm6) return;
+    try {
+        await window.VoterForm6.printForm6SingleA4(_currentAdminForm6App, {
+            fetchFn: adminFetch,
+            fontId: window.VoterForm6.getSelectedFontId(),
+            frontUrl: _currentAdminF6FrontSrc || _currentAdminForm6App.front_image_url,
+            backUrl: _currentAdminF6BackSrc || _currentAdminForm6App.back_image_url,
+            photoUrl: _currentAdminF6PhotoSrc || _currentAdminForm6App.photo_image_url,
+            onAfterPrint: async () => {
+                await adminFetch(`/api/form6/applications/${_currentAdminForm6App.id}/mark-printed`, { method: 'POST' });
+                loadForm6Applications();
+            },
+        });
+    } catch (err) {
+        showToast(err.message || 'प्रिंट विफल रहा।', 'error');
+    }
+};
+
+window.printForm6DirectById = async function (appId) {
+    try {
+        const res = await adminFetch(`/api/form6/applications/${appId}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'डेटा लोड विफल');
+        if (window.VoterForm6) {
+            await window.VoterForm6.printForm6SingleA4(data.application, {
+                fetchFn: adminFetch,
+                fontId: window.VoterForm6.getSelectedFontId(),
+                onAfterPrint: async () => {
+                    await adminFetch(`/api/form6/applications/${appId}/mark-printed`, { method: 'POST' });
+                    loadForm6Applications();
+                },
+            });
+        }
+    } catch (err) {
+        showToast(err.message || 'प्रिंट विफल रहा।', 'error');
+    }
+};
+
+window.deleteForm6Application = async function (appId, appRef) {
+    if (!isAdminOrSuperAdminUser()) {
+        showToast('केवल एडमिन को फॉर्म 6 आवेदन हटाने की अनुमति है।', 'error');
+        return;
+    }
+    if (!confirm(`क्या आप वाकई फॉर्म 6 (${appRef || appId}) और उसके आधार फोटो स्थायी रूप से हटाना चाहते हैं?`)) {
+        return;
+    }
+    try {
+        const res = await adminFetch(`/api/form6/applications/${appId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'हटाया नहीं जा सका');
+        showToast('फॉर्म 6 आवेदन हटा दिया गया।', 'success');
+        loadForm6Applications();
+    } catch (err) {
+        showToast(err.message || 'हटाने में त्रुटि।', 'error');
+    }
+};
+
+window.rotateAdminForm6Image = async function (side) {
+    if (!_currentAdminForm6App) return;
+    try {
+        const res = await adminFetch(`/api/form6/applications/${_currentAdminForm6App.id}/rotate/${side}?degrees=90`, {
+            method: 'POST',
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.detail || 'फोटो रोटेट नहीं हो सका');
+        _currentAdminForm6App = data.application;
+        const freshUrl = (side === 'front' ? _currentAdminForm6App.front_image_url : _currentAdminForm6App.back_image_url) + `?t=${Date.now()}`;
+        const dUrl = await window.VoterForm6.fetchImageAsDataUrl(freshUrl, adminFetch);
+        if (side === 'front') _currentAdminF6FrontSrc = dUrl;
+        else _currentAdminF6BackSrc = dUrl;
+
+        const wrap = document.getElementById('adminF6PreviewWrap');
+        if (wrap && window.VoterForm6) {
+            const activeFontId = window.VoterForm6.getSelectedFontId();
+            const [fontDataUrl, customFontDataUrl] = await Promise.all([
+                window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'kalam'),
+                window.VoterForm6.ensureForm6HandwritingFont(adminFetch, 'custom'),
+            ]);
+            wrap.innerHTML = `<style>${window.VoterForm6.getProformaStyles(fontDataUrl, { fontId: activeFontId, customFontDataUrl })}</style>` +
+                window.VoterForm6.renderForm6ProformaHtml(_currentAdminForm6App, {
+                    includeAadhaar: true,
+                    frontSrc: _currentAdminF6FrontSrc,
+                    backSrc: _currentAdminF6BackSrc,
+                    photoSrc: _currentAdminF6PhotoSrc,
+                    fontId: activeFontId,
+                });
+        }
+        const sz = window.VoterForm6 ? window.VoterForm6.formatBytesLabel(_currentAdminForm6App.total_image_size) : '';
+        showToast(`✅ फोटो 90° घुमाया गया (कुल साइज: ${sz} ≤ 2 MB)`, 'success');
+    } catch (err) {
+        showToast(err.message || 'रोटेट विफल।', 'error');
+    }
+};
+
+window.loadForm6Applications = loadForm6Applications;
+window.checkForm6OcrStatus = checkForm6OcrStatus;
+
 
 
 
